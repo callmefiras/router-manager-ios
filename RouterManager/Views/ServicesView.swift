@@ -10,49 +10,74 @@ struct ServicesView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
+                VStack(spacing: 10) {
                     if !vm.statusMessage.isEmpty {
                         Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    section("الشبكة والاتصال", "NETWORK & CONNECTION") {
-                        tileButton("arrow.triangle.2.circlepath", "تغيير IP",
-                                   vm.info.wanIP.isEmpty ? "" : "IP: \(vm.info.wanIP)", Theme.green) { confirmIP = true }
-                        navTile("globe", "تغيير DNS", "", Theme.accent) { DNSView() }
-                        tileButton("iphone.gen3", "إصلاح IMEI", "غير مفعّل", .gray) { showIMEI = true }
-                        navTile("simcard.fill", "تغيير APN", "", Theme.orange) { APNView() }
+                    section("الشبكة والاتصال", "NETWORK & CONNECTION", icon: "globe") {
+                        VStack(spacing: 8) {
+                            HStack(spacing: 8) {
+                                tileButton("location.fill", "تغيير IP",
+                                           vm.info.wanIP.isEmpty ? "" : "IP : \(vm.info.wanIP)", Theme.accent) { confirmIP = true }
+                                navTile("square.grid.2x2.fill", "تغيير DNS",
+                                        vm.dnsPrimary.isEmpty ? "" : "DNS : \(vm.dnsPrimary) || \(vm.dnsSecondary)",
+                                        Theme.purple) { DNSView() }
+                                tileButton("iphone.gen3", "إصلاح IMEI",
+                                           "إصلاح هوية الجهاز عند فقدانه بسبب تحديث خاطئ",
+                                           Color(red: 1.0, green: 0.45, blue: 0.65)) { showIMEI = true }
+                            }
+                            HStack(spacing: 8) {
+                                navTile("doc.fill", "تغيير APN", "", Theme.green) { APNView() }
+                                NavigationLink { ATView() } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "terminal.fill")
+                                            .font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                                            .frame(width: 40, height: 40).background(Theme.card2)
+                                            .clipShape(RoundedRectangle(cornerRadius: 11))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("AT Commands").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                                            Text("التواصل مع المودم من خلال أوامر AT")
+                                                .font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }.padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 92)
+                                        .background(Theme.card2.opacity(0.55))
+                                        .clipShape(RoundedRectangle(cornerRadius: 13))
+                                        .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.10)))
+                                }.buttonStyle(.plain).layoutPriority(1)
+                            }
+                        }
                     }
-                    NavigationLink { ATView() } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "terminal.fill").font(.title3).foregroundStyle(.white)
-                                .frame(width: 48, height: 48).background(Theme.purple)
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                            Text("AT Commands").font(.headline).foregroundStyle(.white)
-                            Spacer()
-                            Image(systemName: "chevron.left").foregroundStyle(.gray)
-                        }.padding(12).background(Theme.card)
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07)))
-                    }.buttonStyle(.plain)
-                    section("الفحص والقياسات", "TESTS & MEASUREMENTS") {
-                        navTile("wand.and.stars", "التحسين الذكي", "", Theme.orange) { OptimizerView() }
-                        navTile("antenna.radiowaves.left.and.right", "فحص الترددات", "", Theme.purple) { CellsView() }
-                        navTile("arrow.down.circle.fill", "تحسين السرعة", "", Theme.green) { SpeedView() }
-                        navTile("arrow.up.circle.fill", "تحسين الرفع", "", Theme.accent) { SpeedView() }
-                        navTile("bolt.fill", "PING", "", Theme.yellow) { SpeedView() }
+                    section("الفحص والقياسات", "SCAN & OPTIMIZATION", icon: "waveform.path.ecg") {
+                        VStack(spacing: 8) {
+                            HStack(spacing: 8) {
+                                navTile("seal.fill", "التحسين الذكي", "أفضل بنق وسرعة", Theme.green) { OptimizerView() }
+                                navTile("list.bullet.rectangle.fill", "فحص الترددات",
+                                        "عرض الترددات المدعومة في منطقتك مع تفاصيلها", Theme.purple) { CellsView() }
+                            }
+                            HStack(spacing: 8) {
+                                navTile("arrow.down.to.line", "تحسين السرعة",
+                                        "تحسين وتعديل الترددات للحصول على أفضل سرعات", Theme.accent) { SpeedView() }
+                                navTile("arrow.up.to.line", "تحسين الرفع",
+                                        "الحصول على أفضل سرعة رفع للملفات والبث", Theme.orange) { SpeedView() }
+                                navTile("gauge.with.needle", "تحسين PING",
+                                        "الحصول على أفضل استجابة للألعاب", Theme.yellow) { SpeedView() }
+                            }
+                        }
                     }
-                    section("التحكم المتقدم", "ADVANCE") {
+                    section("التحكم المتقدم", "advance", icon: "globe") { grid {
                         navTile("message.fill", "إدارة رسائل SMS", "", Theme.green) { SMSView() }
                         navTile("person.2.fill", "إدارة الأجهزة المرتبطة", "", Theme.accent) { HostsView() }
                         navTile("shield.fill", "حظر المواقع", "", Theme.red) { BlockedSitesView() }
                         navTile("person.badge.shield.checkmark.fill", "التحكم الأسري", "", Theme.orange) { ParentalView() }
-                    }
-                    section("تحسين الألعاب", "GAMETURBO") {
+                        } }
+                    section("تحسين الألعاب", "GAMETURBO", icon: "gamecontroller.fill") { grid {
                         navTile("gamecontroller.fill", "GameTurbo", "", Theme.purple) { GameTurboView() }
                         navTile("arrow.left.arrow.right", "UPnP / DMZ", "", Theme.accent) { UPnPView() }
                         navTile("arrow.triangle.branch", "تحويل المنافذ", "", Theme.green) { PortsView() }
-                    }
-                    section("إجراءات الجهاز", "DEVICE ACTIONS") {
+                        } }
+                    section("إجراءات الجهاز", "DEVICE ACTIONS", icon: "power") { grid {
                         tileButton("arrow.clockwise", "إعادة تشغيل", "", Theme.orange) {
                             processing = true
                             Task {
@@ -72,13 +97,13 @@ struct ServicesView: View {
                         tileButton("power", "إيقاف التشغيل", "غير مدعوم عن بعد", .gray) {
                             vm.statusMessage = "هذا المودم لا يدعم الإيقاف عن بعد من واجهته؛ أوقفه من زر الجهاز."
                         }
-                    }
-                    section("إدارة الجهاز المتقدمة", "ADVANCED DEVICE") {
+                        } }
+                    section("إدارة الجهاز المتقدمة", "ADVANCED DEVICE", icon: "gearshape.fill") { grid {
                         navTile("qrcode", "إنشاء QR ID", "", Theme.accent) { QRView() }
                         navTile("checkmark.seal.fill", "تطبيق الإعدادات", "", Theme.green) { ApplySettingsView() }
                         navTile("book.fill", "الشروحات", "", Theme.purple) { GuidesView() }
-                    }
-                }.padding()
+                        } }
+                }.padding(.horizontal, 8).padding(.vertical, 6)
             }
             .background(Theme.bg)
             .navigationBarHidden(true)
@@ -90,8 +115,9 @@ struct ServicesView: View {
                     Task {
                         await vm.run("جارٍ تغيير IP المودم…") {
                             let r = try await vm.client.changeIP()
-                            return r.new.isEmpty ? "أُرسل أمر تغيير IP، تحقق بعد قليل"
-                                : "IP المودم: \(r.old) ← \(r.new)"
+                            if r.new.isEmpty { return "أُعيد الاتصال، IP لم يظهر بعد؛ حدّث بعد قليل" }
+                            return r.changed ? "IP المودم: \(r.old) ← \(r.new)"
+                                : "أُعيد الاتصال لكن المشغّل أعطى نفس IP: \(r.new)"
                         }
                         processing = false
                     }
@@ -103,13 +129,18 @@ struct ServicesView: View {
         }
     }
 
-    private func section<Content: View>(_ ar: String, _ en: String,
+    private func section<Content: View>(_ ar: String, _ en: String, icon: String = "globe",
                                         @ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 12) {
-            SectionTitle(ar: ar, en: en)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
-                      spacing: 12) { content() }
+        Card {
+            VStack(spacing: 9) {
+                SectionTitle(ar: ar, en: en, icon: icon)
+                content()
+            }
         }
+    }
+    private func grid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
+                  spacing: 8) { content() }
     }
     private func navTile<Dest: View>(_ icon: String, _ title: String, _ sub: String,
                                      _ color: Color, @ViewBuilder dest: () -> Dest) -> some View {
@@ -162,12 +193,11 @@ struct DNSView: View {
                         }
                         Button("تطبيق DNS") {
                             Task { await vm.run("جارٍ تغيير DNS المودم…") {
-                                if manual {
-                                    try await vm.client.setDNS(primary: primary, secondary: secondary)
-                                    return "تم تغيير DNS إلى \(primary)"
-                                }
-                                try await vm.client.setDNS(primary: "", secondary: "")
-                                return "رجع DNS لتلقائي ISP"
+                                let d = try await vm.client.setDNS(primary: manual ? primary : "",
+                                                                   secondary: manual ? secondary : "")
+                                vm.dnsPrimary = d.primary; vm.dnsSecondary = d.secondary
+                                return manual ? "تم تغيير DNS فعلياً إلى \(d.primary)"
+                                              : "رجع DNS لتلقائي ISP: \(d.primary)"
                             } }
                         }.buttonStyle(.borderedProminent).tint(Theme.green)
                             .disabled(!vm.connected || vm.busy || (manual && primary.isEmpty))
@@ -214,7 +244,7 @@ struct APNView: View {
             if vm.profiles.isEmpty { Text("اتصل بالمودم لعرض ملفات APN.").foregroundStyle(.gray) }
             Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
         }.navigationTitle("تغيير APN")
-        .task { if vm.connected { await vm.refreshAll() } }
+        .task { if vm.connected { await vm.refreshProfiles() } }
         .sheet(item: $editing) { profile in APNEditView(profile: profile) }
     }
 }
@@ -410,7 +440,7 @@ struct HostsView: View {
                 Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
             }
         }.navigationTitle("الأجهزة المرتبطة")
-        .task { if vm.connected { await vm.refreshAll() } }
+        .task { if vm.connected { await vm.refreshHosts() } }
     }
 }
 
@@ -455,7 +485,7 @@ struct SMSView: View {
                 }
             }
         }.navigationTitle("إدارة رسائل SMS")
-        .task { if vm.connected { await vm.refreshAll() } }
+        .task { if vm.connected { await vm.refreshMessages() } }
     }
 }
 
@@ -535,7 +565,6 @@ struct ParentalView: View {
             }
             Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
         }.navigationTitle("التحكم الأسري")
-        .task { if vm.connected { await vm.refreshAll() } }
     }
     private func apply() {
         Task { await vm.run("جارٍ تطبيق التحكم الأسري…") {

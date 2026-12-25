@@ -18,56 +18,68 @@ struct CellsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
-                    HStack(spacing: 8) {
-                        ForEach(["الخلايا المجاورة", "الخلايا الخلوية", "سجل الخلايا"], id: \.self) { t in
-                            Button(t) { tab = t }
-                                .font(.caption.bold()).lineLimit(1)
-                                .frame(maxWidth: .infinity).padding(.vertical, 10)
-                                .background(tab == t ? Theme.green.opacity(0.16) : Theme.card)
-                                .foregroundStyle(tab == t ? Theme.green : .gray)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                                .overlay(RoundedRectangle(cornerRadius: 12)
-                                    .stroke(tab == t ? Theme.green : Color.white.opacity(0.08),
-                                            lineWidth: tab == t ? 1.5 : 1))
-                        }
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(["الكل", "5G", "4G", "أفضل تغطية", "اقل تشويش"], id: \.self) { f in
-                                Button(f) { filter = f }
-                                    .font(.caption.bold())
-                                    .padding(.horizontal, 14).padding(.vertical, 8)
-                                    .background(filter == f ? Theme.green : Theme.card2)
-                                    .foregroundStyle(filter == f ? .black : .white)
-                                    .clipShape(Capsule())
+                VStack(spacing: 8) {
+                    Card {
+                        HStack(spacing: 6) {
+                            ForEach(["الخلايا المجاورة", "الخلايا الخلوية", "سجل الخلايا"], id: \.self) { t in
+                                Button(t) { tab = t }
+                                    .font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity).frame(height: 30)
+                                    .background(tab == t ? Theme.green.opacity(0.10) : Theme.card2)
+                                    .foregroundStyle(tab == t ? .white : .gray)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                                    .overlay(RoundedRectangle(cornerRadius: 9)
+                                        .stroke(tab == t ? Theme.green : Color.white.opacity(0.18),
+                                                lineWidth: tab == t ? 1.4 : 1))
                             }
                         }
                     }
-                    headerRow
-                    ForEach(filtered) { cell in
-                        Button { selectedCell = cell } label: { row(cell) }.buttonStyle(.plain)
+                    Card {
+                        HStack(spacing: 6) {
+                            ForEach(["الكل", "5G", "4G", "أفضل تغطية", "اقل تشويش"], id: \.self) { f in
+                                Button(f) { filter = f }
+                                    .font(.system(size: 11, weight: .bold)).lineLimit(1)
+                                    .padding(.horizontal, 10).frame(height: 26)
+                                    .background(filter == f ? Theme.green.opacity(0.10) : Theme.card2)
+                                    .foregroundStyle(filter == f ? Theme.green : .white)
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(filter == f ? Theme.green : Color.white.opacity(0.18)))
+                            }
+                            Spacer(minLength: 0)
+                        }
                     }
-                    if filtered.isEmpty {
-                        Text(vm.connected ? "لا خلايا ظاهرة بعد، حدّث بعد قليل." : "اتصل بالمودم لقراءة الخلايا المجاورة فعلياً.")
-                            .font(.caption).foregroundStyle(.gray)
+                    Card {
+                        VStack(spacing: 6) {
+                            headerRow
+                            ForEach(filtered) { cell in
+                                Button { selectedCell = cell } label: { row(cell) }.buttonStyle(.plain)
+                            }
+                            if filtered.isEmpty {
+                                Text(vm.connected ? "لا خلايا ظاهرة بعد، حدّث بعد قليل." : "اتصل بالمودم لقراءة الخلايا المجاورة فعلياً.")
+                                    .font(.caption).foregroundStyle(.gray).padding(.vertical, 8)
+                            }
+                        }
                     }
                     cellLockPanel
-                }.padding()
+                }.padding(.horizontal, 8).padding(.vertical, 6)
             }
             .background(Theme.bg)
             .navigationBarHidden(true)
-            .task { if vm.connected { await vm.refreshAll() } }
-            .refreshable { if vm.connected { await vm.refreshAll() } }
+            .task { if vm.connected && vm.cells.isEmpty { await vm.refreshCells() } }
+            .refreshable { if vm.connected { await vm.refreshCells() } }
         }
     }
     private var headerRow: some View {
         HStack(spacing: 2) {
-            ForEach(["Type النوع", "Band التردد", "Arfcn القناة", "Pci الخلية", "Rsrp قوة الإشارة", "Sinr التشويش", "Rsrq الجودة", "Rssi الاستقبال"], id: \.self) { h in
-                Text(h).font(.caption2).foregroundStyle(.gray)
-                    .frame(maxWidth: .infinity).multilineTextAlignment(.center)
+            ForEach([("Type","النوع"),("Band","التردد"),("Arfcn","القناة"),("Pci","الخلية"),
+                     ("Rsrp","قوة الإشارة"),("Sinr","التشويش"),("Rsrq","الجودة"),("Rssi","الاستقبال")], id: \.0) { h in
+                VStack(spacing: 1) {
+                    Text(h.0).font(.system(size: 9))
+                    Text(h.1).font(.system(size: 9))
+                }.foregroundStyle(.gray).lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity)
             }
-        }
+        }.padding(.horizontal, 4)
     }
     private func row(_ cell: CellInfo) -> some View {
         let is5G = cell.type == "5G" || cell.band.hasPrefix("N")
@@ -77,48 +89,88 @@ struct CellsView: View {
             Text(cell.earfcn.isEmpty ? "—" : cell.earfcn).frame(maxWidth: .infinity)
             Text(cell.pci.isEmpty ? "—" : cell.pci).frame(maxWidth: .infinity)
             Text(fmt(cell.rsrp)).foregroundStyle(Theme.metricColor("rsrp", cell.rsrp)).frame(maxWidth: .infinity)
-            Text(fmt(cell.sinr)).foregroundStyle(Theme.metricColor("sinr", cell.sinr)).frame(maxWidth: .infinity)
+            Text(cell.sinr == nil ? "" : fmt(cell.sinr)).foregroundStyle(Theme.metricColor("sinr", cell.sinr)).frame(maxWidth: .infinity)
             Text(fmt(cell.rsrq)).foregroundStyle(Theme.metricColor("rsrq", cell.rsrq)).frame(maxWidth: .infinity)
             Text(fmt(cell.rssi)).foregroundStyle(Theme.metricColor("rssi", cell.rssi)).frame(maxWidth: .infinity)
-        }.font(.caption.bold()).foregroundStyle(.white).padding(.vertical, 14)
-            .background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14)
-                .stroke(selectedCell?.id == cell.id ? Theme.green : Color.white.opacity(0.07),
-                        lineWidth: selectedCell?.id == cell.id ? 2 : 1))
+        }.font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+            .frame(height: 38).padding(.horizontal, 4)
+            .background(Theme.card2.opacity(0.55)).clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .stroke(selectedCell?.id == cell.id ? Theme.green : Color.white.opacity(0.08),
+                        lineWidth: selectedCell?.id == cell.id ? 1.6 : 1))
+    }
+    private func lockButton(_ icon: String, _ title: String, _ color: Color,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 15, weight: .bold))
+                Text(title).font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+            }.foregroundStyle(color).frame(maxWidth: .infinity).frame(height: 52)
+                .background(color.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.45)))
+        }.buttonStyle(.plain)
     }
     private var cellLockPanel: some View {
-        Card(border: Theme.purple.opacity(0.6)) {
-            VStack(spacing: 12) {
-                HStack {
-                    Text("قفل الخلية").font(.headline).foregroundStyle(Theme.purple)
-                    Text("CELL LOCK").font(.caption2).foregroundStyle(.gray)
-                    Spacer()
-                    if let c = selectedCell {
-                        Text("PCI \(c.pci) • \(c.band)").font(.caption).foregroundStyle(.white)
-                    }
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.purple)
+                    .frame(width: 38, height: 38).background(Theme.purple.opacity(0.16))
+                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("قفل الخلية").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.purple)
+                    Text("CELL LOCK").font(.system(size: 9)).foregroundStyle(.gray)
                 }
-                HStack(spacing: 10) {
-                    Button("اضافة") {
-                        guard let c = selectedCell else { vm.statusMessage = "اختر خلية أولاً"; return }
-                        Task { await vm.run("جارٍ قفل الخلية…") {
-                            try await vm.client.lockCell(freq: c.earfcn,
-                                                         band: c.band.filter(\.isNumber),
-                                                         cellId: c.pci,
-                                                         isNR: c.type == "5G" || c.band.hasPrefix("N"))
-                            return "قُفلت الخلية PCI \(c.pci)"
-                        } }
-                    }.buttonStyle(.borderedProminent).tint(Theme.green)
-                    NavigationLink { CellLockView() } label: { Text("عرض المثبت مسبقاً") }
-                        .buttonStyle(.bordered).tint(Theme.accent)
-                    Button("إلغاء قفل الخلية") {
-                        Task { await vm.run("جارٍ إلغاء القفل…") {
-                            try await vm.client.unlockCell(); return "أُلغي قفل الخلية"
-                        } }
-                    }.buttonStyle(.bordered).tint(Theme.red)
+                if let c = selectedCell {
+                    Text("PCI \(c.pci) • \(c.band)").font(.caption2).foregroundStyle(.white)
                 }
-                Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
-            }
-        }
+                Spacer()
+                Button {
+                    guard let c = selectedCell else { vm.statusMessage = "اختر خلية أولاً"; return }
+                    Task { await vm.run("جارٍ قفل الخلية…") {
+                        try await vm.client.lockCell(freq: c.earfcn,
+                                                     band: c.band.filter(\.isNumber),
+                                                     cellId: c.pci,
+                                                     isNR: c.type == "5G" || c.band.hasPrefix("N"))
+                        return "قُفلت الخلية PCI \(c.pci)"
+                    } }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .bold))
+                        Text("تطبيق").font(.system(size: 12, weight: .bold))
+                    }.foregroundStyle(Theme.purple).padding(.horizontal, 14).frame(height: 34)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.purple.opacity(0.7)))
+                }.buttonStyle(.plain)
+            }.padding(8)
+                .background(Theme.purple.opacity(0.10))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.purple.opacity(0.55)))
+            HStack(spacing: 8) {
+                lockButton("plus", "اضافة", Theme.green) {
+                    guard let c = selectedCell else { vm.statusMessage = "اختر خلية أولاً"; return }
+                    Task { await vm.run("جارٍ قفل الخلية…") {
+                        try await vm.client.lockCell(freq: c.earfcn,
+                                                     band: c.band.filter(\.isNumber),
+                                                     cellId: c.pci,
+                                                     isNR: c.type == "5G" || c.band.hasPrefix("N"))
+                        return "قُفلت الخلية PCI \(c.pci)"
+                    } }
+                }
+                NavigationLink { CellLockView() } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "list.bullet").font(.system(size: 15, weight: .bold))
+                        Text("عرض المثبت مسبقاً").font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+                    }.foregroundStyle(Theme.cyan).frame(maxWidth: .infinity).frame(height: 52)
+                        .background(Theme.cyan.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.cyan.opacity(0.45)))
+                }.buttonStyle(.plain)
+                lockButton("lock.open.fill", "إلغاء قفل الخلية", Theme.red) {
+                    Task { await vm.run("جارٍ إلغاء القفل…") {
+                        try await vm.client.unlockCell(); return "أُلغي قفل الخلية"
+                    } }
+                }
+            }.padding(8)
+        }.background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08)))
     }
 }
 
@@ -388,7 +440,7 @@ struct OptimizerView: View {
             log.append("فشلت كل التركيبات، رجعنا للتلقائي.")
         }
         running = false
-        await vm.refreshAll()
+        await vm.refreshSignal()
     }
 }
 

@@ -10,10 +10,10 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: 8) {
                     topCard
                     activeBands
-                }.padding(.horizontal, 12).padding(.vertical, 10)
+                }.padding(.horizontal, 8).padding(.vertical, 6)
             }
             .background(Theme.bg)
             .navigationBarHidden(true)
@@ -27,14 +27,14 @@ struct HomeView: View {
     // الشريط العلوي والأزرار السريعة في بطاقة واحدة مثل الأصلي
     private var topCard: some View {
         Card {
-            VStack(spacing: 12) {
-                HStack(spacing: 10) {
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Image(systemName: "wifi.router.fill")
-                        .font(.system(size: 20)).foregroundStyle(.gray)
+                        .font(.system(size: 17)).foregroundStyle(.gray)
                     TextField("admin", text: .constant(vm.selected?.username ?? "admin"))
                         .font(.subheadline).foregroundStyle(.gray)
                         .multilineTextAlignment(.trailing)
-                        .padding(.horizontal, 14).frame(height: 52)
+                        .padding(.horizontal, 12).frame(height: 44)
                         .background(Theme.card2)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10)))
@@ -44,9 +44,9 @@ struct HomeView: View {
                         else { Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) } }
                     } label: {
                         Image(systemName: vm.connected ? "burst.fill" : "power")
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(vm.connected ? Theme.red : Theme.green)
-                            .frame(width: 52, height: 52)
+                            .frame(width: 40, height: 40)
                             .background((vm.connected ? Theme.red : Theme.green).opacity(0.16))
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                             .overlay(RoundedRectangle(cornerRadius: 14)
@@ -54,8 +54,8 @@ struct HomeView: View {
                     }.disabled(vm.busy)
                     Button { showAddDevice = true } label: {
                         Image(systemName: "camera.fill")
-                            .font(.system(size: 20)).foregroundStyle(Theme.cyan)
-                            .frame(width: 52, height: 52)
+                            .font(.system(size: 17)).foregroundStyle(Theme.cyan)
+                            .frame(width: 40, height: 40)
                             .background(Theme.cyan.opacity(0.13))
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.cyan.opacity(0.40)))
@@ -66,14 +66,14 @@ struct HomeView: View {
                         SecureField("كلمة مرور صفحة الراوتر", text: $password)
                             .textContentType(.password).autocorrectionDisabled()
                             .font(.subheadline).foregroundStyle(.white)
-                            .padding(.horizontal, 14).frame(height: 46)
+                            .padding(.horizontal, 12).frame(height: 40)
                             .background(Theme.card2)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10)))
                         Button(vm.busy ? "جارٍ…" : "اتصال") {
                             Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) }
                         }.font(.subheadline.bold()).foregroundStyle(.white)
-                            .padding(.horizontal, 20).frame(height: 46)
+                            .padding(.horizontal, 18).frame(height: 40)
                             .background(Theme.green)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .disabled(vm.busy)
@@ -84,7 +84,7 @@ struct HomeView: View {
                     }
                 }
                 Divider().overlay(Color.white.opacity(0.15))
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     NavigationLink { DeviceInfoView() } label: {
                         quickButton(icon: "info.circle.fill", title: "معلومات الجهاز",
                                     top: vm.info.deviceName.isEmpty ? (vm.selected?.model ?? "") : vm.info.deviceName,
@@ -104,7 +104,7 @@ struct HomeView: View {
                                     color: Theme.cyan, highlighted: true)
                     }
                 }.buttonStyle(.plain)
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     NavigationLink { BandsView() } label: {
                         quickButton(icon: "slider.horizontal.3", title: "إدارة الترددات", top: "", color: .gray)
                     }
@@ -118,22 +118,22 @@ struct HomeView: View {
 
     private func quickButton(icon: String?, title: String, top: String, color: Color,
                              highlighted: Bool = false) -> some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 4) {
             if let icon {
                 HStack(spacing: 5) {
                     if !top.isEmpty {
                         Text(top).font(.system(size: 10)).foregroundStyle(.gray).lineLimit(1)
                     }
-                    Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+                    Image(systemName: icon).font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(highlighted ? Theme.cyan : Color.gray)
-                }.frame(height: 20)
+                }.frame(height: 17)
             } else {
-                Text(top).font(.system(size: 13, weight: .semibold)).foregroundStyle(.gray)
-                    .frame(height: 20)
+                Text(top).font(.system(size: 11, weight: .semibold)).foregroundStyle(.gray)
+                    .frame(height: 17)
             }
-            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(title).font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(highlighted ? Theme.cyan : .white).lineLimit(1)
-        }.frame(maxWidth: .infinity).frame(height: 62)
+        }.frame(maxWidth: .infinity).frame(height: 48)
             .background(highlighted ? Theme.cyan.opacity(0.10) : Theme.card2)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14)
@@ -142,14 +142,14 @@ struct HomeView: View {
 
     private var activeBands: some View {
         Card {
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: "scope").font(.system(size: 18, weight: .bold))
+            VStack(spacing: 9) {
+                HStack(spacing: 7) {
+                    Image(systemName: "scope").font(.system(size: 15, weight: .bold))
                         .foregroundStyle(Theme.purple)
-                        .frame(width: 42, height: 42)
+                        .frame(width: 30, height: 30)
                         .background(Theme.purple.opacity(0.16))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                    Text("الترددات النشطة").font(.headline).foregroundStyle(.white)
+                    Text("الترددات النشطة").font(.subheadline.bold()).foregroundStyle(.white)
                     Spacer()
                     bandBadge("4G+", Theme.green)
                     bandBadge("5G+", Theme.purple)
@@ -159,7 +159,7 @@ struct HomeView: View {
                             return "أُعيد تطبيق الترددات لتنشيط الدمج"
                         } }
                     }.font(.caption.bold()).foregroundStyle(Theme.cyan)
-                        .padding(.horizontal, 12).frame(height: 38)
+                        .padding(.horizontal, 10).frame(height: 30)
                         .background(Theme.cyan.opacity(0.10))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.cyan.opacity(0.55)))
@@ -179,7 +179,7 @@ struct HomeView: View {
         HStack(spacing: 5) {
             Text(title).font(.caption.bold()).foregroundStyle(color)
             Circle().fill(color).frame(width: 6, height: 6)
-        }.padding(.horizontal, 10).frame(height: 38)
+        }.padding(.horizontal, 9).frame(height: 30)
             .background(color.opacity(0.13))
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.5)))
