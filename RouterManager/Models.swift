@@ -103,13 +103,21 @@ struct SpeedResult: Codable, Identifiable {
 }
 
 enum RouterError: LocalizedError {
-    case notConnected, badHost, http(Int), api(String), loginFailed, sessionExpired, timeout, invalidResponse
+    case notConnected, badHost, http(Int), api(String), loginFailed, sessionExpired, timeout, invalidResponse, emptyPassword
     var errorDescription: String? {
         switch self {
         case .notConnected: return "غير متصل بالراوتر. تأكد أنك على واي فاي الراوتر نفسه."
         case .badHost: return "عنوان الراوتر غير صحيح."
         case .http(let c): return "رد الراوتر برمز \(c)."
-        case .api(let m): return "خطأ من الراوتر: \(m)"
+        case .api(let m):
+            switch m {
+            case "108006": return "كلمة مرور الراوتر غير صحيحة (108006). تأكد منها من صفحة الراوتر، ولا تكرر المحاولة كثيراً حتى لا تُقفل."
+            case "108007", "108009": return "تسجيل الدخول مقفل مؤقتاً من كثرة المحاولات (\(m)). انتظر قليلاً ثم حاول مرة واحدة."
+            case "108002": return "اسم المستخدم غير صحيح (108002)، غالباً admin."
+            case "100003", "125002", "125003": return "انتهت جلسة الراوتر (\(m))، أعد الاتصال."
+            default: return "خطأ من الراوتر: \(m)"
+            }
+        case .emptyPassword: return "أدخل كلمة مرور صفحة الراوتر أولاً ثم اضغط اتصال."
         case .loginFailed: return "فشل تسجيل الدخول. تحقق من اسم المستخدم وكلمة المرور، وانتبه لقفل المحاولات."
         case .sessionExpired: return "انتهت الجلسة، أعد الاتصال."
         case .timeout: return "انتهت مهلة الاتصال بالراوتر."

@@ -26,21 +26,29 @@ actor HuaweiClient {
         req.httpMethod = method
         req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("http://\(host)/html/index.html", forHTTPHeaderField: "Referer")
+        req.setValue("application/xml, text/xml, */*", forHTTPHeaderField: "Accept")
         if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "__RequestVerificationToken") }
         if !sessionCookie.isEmpty { req.setValue(sessionCookie, forHTTPHeaderField: "Cookie") }
         if let body { req.httpBody = Data(body.utf8) }
         do {
             let (data, response) = try await session.data(for: req)
             if let http = response as? HTTPURLResponse {
-                if let cookie = http.value(forHTTPHeaderField: "Set-Cookie") {
-                    // نحتفظ بأول جزء (SessionID=...) فقط
-                    sessionCookie = cookie.components(separatedBy: ";").first ?? cookie
+                // التوكن يدوّر مع كل رد؛ تجاهله يجعل الطلب التالي يفشل بـ125003
+                if let rotated = http.value(forHTTPHeaderField: "__RequestVerificationToken"),
+                   !rotated.isEmpty { token = rotated }
+                if let cookie = http.value(forHTTPHeaderField: "Set-Cookie"),
+                   let r = cookie.range(of: "SessionID=") {
+                    let tail = cookie[r.lowerBound...]
+                    sessionCookie = String(tail.split(separator: ";").first ?? tail[...])
                 }
                 if http.statusCode >= 400 { throw RouterError.http(http.statusCode) }
             }
             let text = String(data: data, encoding: .utf8) ?? ""
             if let code = Self.tag("code", in: text), code != "0", text.contains("<error>") {
-                if code == "125002" || code == "125003" { isLoggedIn = false; throw RouterError.sessionExpired }
+                if ["100003", "125001", "125002", "125003"].contains(code) {
+                    isLoggedIn = false; throw RouterError.sessionExpired
+                }
                 throw RouterError.api(code)
             }
             return text
@@ -67,64 +75,97 @@ actor HuaweiClient {
 
     // MARK: - الجلسة والدخول
     private func fetchSesTok() async throws {
+        // الرد الفعلي: <SesInfo>SessionID=...</SesInfo><TokInfo>...</TokInfo>
+        // (لا توجد خانة <SessionID>؛ قراءتها كانت تترك الجلسة بلا كوكي)
         let xml = try await request(path: "/api/webserver/SesTokInfo")
-        if let sid = Self.tag("SessionID", in: xml) { sessionCookie = "SessionID=\(sid)" }
-        if let tok = Self.tag("TokInfo", in: xml) { token = tok }
+        if let ses = Self.tag("SesInfo", in: xml), !ses.isEmpty {
+            sessionCookie = ses.contains("=") ? ses : "SessionID=\(ses)"
+        } else if let sid = Self.tag("SessionID", in: xml), !sid.isEmpty {
+            sessionCookie = "SessionID=\(sid)"
+        }
+        if let tok = Self.tag("TokInfo", in: xml), !tok.isEmpty { token = tok }
     }
 
     func connect(host: String, username: String, password: String) async throws {
-        self.host = host.trimmingCharacters(in: .whitespaces)
+        self.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        self.username = username; self.password = password
+            .components(separatedBy: "/").first ?? ""
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.username = user.isEmpty ? "admin" : user
+        self.password = password
+        guard !password.isEmpty else { throw RouterError.emptyPassword }
         isLoggedIn = false; token = ""; sessionCookie = ""
         try await fetchSesTok()
-        if (try? await scramLogin()) == true { isLoggedIn = true; return }
+        switch try await scramLogin() {
+        case .success:
+            isLoggedIn = true; return
+        case .unsupported:
+            break // إصدار قديم لا يعرف challenge_login: جرّب الطريقة القديمة
+        case .authFailed(let code):
+            // كلمة مرور خاطئة/قفل: لا نكدّس محاولات قديمة فوقها حتى لا يُقفل الحساب
+            throw RouterError.api(code)
+        }
+        token = ""; sessionCookie = ""
         try await fetchSesTok()
-        if (try? await legacyLogin()) == true { isLoggedIn = true; return }
+        if try await legacyLogin() { isLoggedIn = true; return }
         throw RouterError.loginFailed
     }
 
+    private enum ScramResult { case success, unsupported, authFailed(String) }
+
     /// SCRAM الحديث (H155/H158): challenge_login ثم authentication_login
-    private func scramLogin() async throws -> Bool {
+    /// تنبيه: هواوي ليست RFC 5802؛ في CryptoJS عندها HmacSHA256(message, key)
+    /// أي المفتاح والرسالة معكوسان عن المعتاد، والصيغة القياسية تُرفض بـ108006.
+    private func scramLogin() async throws -> ScramResult {
         let clientNonce = Crypto.randomNonce()
-        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><username>\(username)</username><firstnonce>\(clientNonce)</firstnonce><mode>1</mode></request>"
-        let xml = try await request(path: "/api/user/challenge_login", method: "POST", body: body)
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><username>\(Self.esc(username))</username><firstnonce>\(clientNonce)</firstnonce><mode>1</mode></request>"
+        let xml: String
+        do {
+            xml = try await request(path: "/api/user/challenge_login", method: "POST", body: body)
+        } catch RouterError.api(let code) where ["100002", "100003", "404"].contains(code) {
+            return .unsupported
+        } catch RouterError.http(404) {
+            return .unsupported
+        }
         guard let saltHex = Self.tag("salt", in: xml),
               let serverNonce = Self.tag("servernonce", in: xml),
               let iterStr = Self.tag("iterations", in: xml), let iterations = Int(iterStr),
-              let salt = Crypto.data(fromHex: saltHex) ?? Data(base64Encoded: saltHex),
-              let salted = Crypto.pbkdf2(password: password, salt: salt, iterations: iterations) else { return false }
-        let clientKey = Crypto.hmacSHA256(key: salted, message: Data("Client Key".utf8))
-        let storedKey = Crypto.sha256(clientKey)
+              iterations > 0, iterations <= 1_000_000,
+              let salt = Crypto.data(fromHex: saltHex),
+              let salted = Crypto.pbkdf2(password: password, salt: salt, iterations: iterations)
+        else { return .unsupported }
         let authMessage = "\(clientNonce),\(serverNonce),\(serverNonce)"
-        let signature = Crypto.hmacSHA256(key: storedKey, message: Data(authMessage.utf8))
+        // المعكوس عند هواوي: المفتاح هو النص الثابت/رسالة المصادقة، والرسالة هي المشتق
+        let clientKey = Crypto.hmacSHA256(key: Data("Client Key".utf8), message: salted)
+        let storedKey = Crypto.sha256(clientKey)
+        let signature = Crypto.hmacSHA256(key: Data(authMessage.utf8), message: storedKey)
         let proof = Crypto.hex(Crypto.xor(clientKey, signature))
-        try await fetchSesTok()
+        // لا fetchSesTok هنا: جلسة جديدة تمسح حالة التحدي المرتبطة بالجلسة الحالية
         let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce></request>"
-        let xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2)
-        return xml2.contains("<response>OK</response>") || Self.tag("code", in: xml2) == nil
+        let xml2: String
+        do {
+            xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2)
+        } catch RouterError.api(let code) {
+            return .authFailed(code)
+        } catch RouterError.sessionExpired {
+            return .authFailed("125003")
+        }
+        if let serverSig = Self.tag("serversignature", in: xml2), !serverSig.isEmpty {
+            let serverKey = Crypto.hmacSHA256(key: Data("Server Key".utf8), message: salted)
+            let expected = Crypto.hex(Crypto.hmacSHA256(key: Data(authMessage.utf8), message: serverKey))
+            guard serverSig.lowercased() == expected else { return .authFailed("108006") }
+        }
+        return .success
     }
 
-    /// الطرق القديمة: password_type=4 بعدة صيغ معروفة، بحد أقصى 3 محاولات
+    /// الطريقة القديمة password_type=4 بصيغتها المعروفة فقط، محاولة واحدة
+    /// (تكديس صيغ خاطئة كان يقرّب قفل المحاولات، والحساب بتوكن قديم كان يفشل دائماً)
     private func legacyLogin() async throws -> Bool {
-        let b64pass = Data(password.utf8).base64EncodedString()
         let shaB64 = Crypto.sha256(Data(password.utf8)).base64EncodedString()
-        let candidates: [String] = [
-            Data(Crypto.sha256Hex(username + shaB64 + token).utf8).base64EncodedString(),
-            shaB64,
-            b64pass
-        ]
-        for candidate in candidates {
-            try await fetchSesTok()
-            let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Username>\(username)</Username><Password>\(candidate)</Password><password_type>4</password_type></request>"
-            if let xml = try? await request(path: "/api/user/login", method: "POST", body: body),
-               xml.contains("<response>OK</response>") {
-                _ = try? await request(path: "/api/user/state-login", method: "POST", body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request></request>")
-                return true
-            }
-        }
-        return false
+        let candidate = Data(Crypto.sha256Hex(username + shaB64 + token).utf8).base64EncodedString()
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Username>\(Self.esc(username))</Username><Password>\(candidate)</Password><password_type>4</password_type></request>"
+        let xml = try await request(path: "/api/user/login", method: "POST", body: body)
+        return xml.contains("<response>OK</response>")
     }
 
     func disconnect() async {
@@ -146,11 +187,10 @@ actor HuaweiClient {
     }
     func post(_ path: String, _ body: String) async throws -> String {
         try await ensureSession()
-        try await fetchSesTok()
+        // لا fetchSesTok هنا: ينشئ جلسة جديدة غير مسجّلة ويمسح تسجيل الدخول
         do { return try await request(path: path, method: "POST", body: body) }
         catch RouterError.sessionExpired {
             try await connect(host: host, username: username, password: password)
-            try await fetchSesTok()
             return try await request(path: path, method: "POST", body: body)
         }
     }
