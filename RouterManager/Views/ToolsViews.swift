@@ -1,5 +1,237 @@
 import SwiftUI
 
+struct CellsView: View {
+    @EnvironmentObject var vm: RouterViewModel
+    @State private var tab = "الخلايا المجاورة"
+    @State private var filter = "الكل"
+    @State private var selectedCell: CellInfo?
+    private var source: [CellInfo] { tab == "سجل الخلايا" ? vm.cellLog : vm.cells }
+    private var filtered: [CellInfo] {
+        switch filter {
+        case "5G": return source.filter { $0.type == "5G" || $0.band.hasPrefix("N") }
+        case "4G": return source.filter { $0.type != "5G" && !$0.band.hasPrefix("N") }
+        case "أفضل تغطية": return source.sorted { ($0.rsrp ?? -999) > ($1.rsrp ?? -999) }
+        case "اقل تشويش": return source.sorted { ($0.sinr ?? -999) > ($1.sinr ?? -999) }
+        default: return source
+        }
+    }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    Picker("التبويب", selection: $tab) {
+                        ForEach(["الخلايا المجاورة", "الخلايا الخلوية", "سجل الخلايا"], id: \.self) { Text($0).tag($0) }
+                    }.pickerStyle(.segmented)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(["الكل", "5G", "4G", "أفضل تغطية", "اقل تشويش"], id: \.self) { f in
+                                Button(f) { filter = f }
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(filter == f ? Theme.green : Theme.card2)
+                                    .foregroundStyle(filter == f ? .black : .white)
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
+                    headerRow
+                    ForEach(filtered) { cell in
+                        Button { selectedCell = cell } label: { row(cell) }.buttonStyle(.plain)
+                    }
+                    if filtered.isEmpty {
+                        Text(vm.connected ? "لا خلايا ظاهرة بعد، حدّث بعد قليل." : "اتصل بالمودم لقراءة الخلايا المجاورة فعلياً.")
+                            .font(.caption).foregroundStyle(.gray)
+                    }
+                    cellLockPanel
+                }.padding()
+            }
+            .background(Theme.bg)
+            .navigationTitle("الخلايا المجاورة")
+            .task { if vm.connected { await vm.refreshAll() } }
+            .refreshable { if vm.connected { await vm.refreshAll() } }
+        }
+    }
+    private var headerRow: some View {
+        HStack(spacing: 2) {
+            ForEach(["Type النوع", "Band التردد", "Arfcn القناة", "Pci الخلية", "Rsrp قوة الإشارة", "Sinr التشويش", "Rsrq الجودة", "Rssi الاستقبال"], id: \.self) { h in
+                Text(h).font(.caption2).foregroundStyle(.gray)
+                    .frame(maxWidth: .infinity).multilineTextAlignment(.center)
+            }
+        }
+    }
+    private func row(_ cell: CellInfo) -> some View {
+        let is5G = cell.type == "5G" || cell.band.hasPrefix("N")
+        return HStack(spacing: 2) {
+            Text(is5G ? "5G" : "4G").frame(maxWidth: .infinity)
+            Text(cell.band.isEmpty ? "—" : cell.band).foregroundStyle(Theme.purple).frame(maxWidth: .infinity)
+            Text(cell.earfcn.isEmpty ? "—" : cell.earfcn).frame(maxWidth: .infinity)
+            Text(cell.pci.isEmpty ? "—" : cell.pci).frame(maxWidth: .infinity)
+            Text(fmt(cell.rsrp)).foregroundStyle(Theme.metricColor("rsrp", cell.rsrp)).frame(maxWidth: .infinity)
+            Text(fmt(cell.sinr)).foregroundStyle(Theme.metricColor("sinr", cell.sinr)).frame(maxWidth: .infinity)
+            Text(fmt(cell.rsrq)).foregroundStyle(Theme.metricColor("rsrq", cell.rsrq)).frame(maxWidth: .infinity)
+            Text(fmt(cell.rssi)).foregroundStyle(Theme.metricColor("rssi", cell.rssi)).frame(maxWidth: .infinity)
+        }.font(.caption.bold()).foregroundStyle(.white).padding(.vertical, 14)
+            .background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .stroke(selectedCell?.id == cell.id ? Theme.green : Color.white.opacity(0.07),
+                        lineWidth: selectedCell?.id == cell.id ? 2 : 1))
+    }
+    private var cellLockPanel: some View {
+        Card(border: Theme.purple.opacity(0.6)) {
+            VStack(spacing: 12) {
+                HStack {
+                    Text("قفل الخلية").font(.headline).foregroundStyle(Theme.purple)
+                    Text("CELL LOCK").font(.caption2).foregroundStyle(.gray)
+                    Spacer()
+                    if let c = selectedCell {
+                        Text("PCI \(c.pci) • \(c.band)").font(.caption).foregroundStyle(.white)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button("اضافة") {
+                        guard let c = selectedCell else { vm.statusMessage = "اختر خلية أولاً"; return }
+                        Task { await vm.run("جارٍ قفل الخلية…") {
+                            try await vm.client.lockCell(freq: c.earfcn,
+                                                         band: c.band.filter(\.isNumber),
+                                                         cellId: c.pci,
+                                                         isNR: c.type == "5G" || c.band.hasPrefix("N"))
+                            return "قُفلت الخلية PCI \(c.pci)"
+                        } }
+                    }.buttonStyle(.borderedProminent).tint(Theme.green)
+                    NavigationLink { CellLockView() } label: { Text("عرض المثبت مسبقاً") }
+                        .buttonStyle(.bordered).tint(Theme.accent)
+                    Button("إلغاء قفل الخلية") {
+                        Task { await vm.run("جارٍ إلغاء القفل…") {
+                            try await vm.client.unlockCell(); return "أُلغي قفل الخلية"
+                        } }
+                    }.buttonStyle(.bordered).tint(Theme.red)
+                }
+                Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
+            }
+        }
+    }
+}
+
+struct AntennaView: View {
+    @EnvironmentObject var vm: RouterViewModel
+    @Environment(\.dismiss) var dismiss
+    @State private var hideSecondary = false
+    @State private var duration = 60
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    HStack(spacing: 10) {
+                        Button(hideSecondary ? "إظهار الثانوي" : "إخفاء الثانوي") { hideSecondary.toggle() }
+                            .buttonStyle(.bordered)
+                        Button("\(duration) ث") { duration = duration == 60 ? 30 : (duration == 30 ? 120 : 60) }
+                            .buttonStyle(.bordered)
+                        NavigationLink { SettingsView() } label: { Text("طريقة عرض الترددات") }
+                            .buttonStyle(.bordered)
+                    }
+                    antennaCard(title: "PRIMARY 5G", band: vm.signal.nrBand,
+                                rsrp: vm.signal.nrRsrp, sinr: vm.signal.nrSinr,
+                                rssi: vm.signal.nrRssi ?? vm.signal.rssi, rsrq: vm.signal.nrRsrq)
+                    antennaCard(title: "PRIMARY 4G", band: vm.signal.band,
+                                rsrp: vm.signal.rsrp, sinr: vm.signal.sinr,
+                                rssi: vm.signal.rssi, rsrq: vm.signal.rsrq)
+                    if !hideSecondary {
+                        antennaCard(title: "SECONDARY", band: vm.cells.first?.band ?? "",
+                                    rsrp: vm.cells.first?.rsrp, sinr: vm.cells.first?.sinr,
+                                    rssi: vm.cells.first?.rssi, rsrq: vm.cells.first?.rsrq)
+                        if vm.cells.isEmpty {
+                            Text("بانتظار البيانات...").foregroundStyle(.gray)
+                        }
+                    }
+                    footerStrip
+                }.padding()
+            }
+            .background(Theme.bg)
+            .navigationTitle("توجيه الأنتنينا — مراقبة جميع الترددات لحظيا")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark.circle.fill") }
+                }
+            }
+            .task {
+                while !Task.isCancelled {
+                    if vm.connected { await vm.refreshSignal() }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            }
+        }
+    }
+    private func antennaCard(title: String, band: String, rsrp: Double?, sinr: Double?,
+                             rssi: Double?, rsrq: Double?) -> some View {
+        Card {
+            VStack(spacing: 12) {
+                HStack {
+                    Text(title).font(.caption.bold()).foregroundStyle(Theme.purple)
+                    Spacer()
+                    Text(band.isEmpty ? "—" : band).bold().foregroundStyle(.white)
+                }
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    metric("قوة الإشارة Rsrp", rsrp, "rsrp")
+                    metric("التشويش Sinr", sinr, "sinr")
+                    metric("الاستقبال Rssi", rssi, "rssi")
+                    metric("الجودة Rsrq", rsrq, "rsrq")
+                }
+            }
+        }
+    }
+    private func metric(_ label: String, _ v: Double?, _ field: String) -> some View {
+        VStack(spacing: 6) {
+            Text(label).font(.caption).foregroundStyle(.gray)
+            Text(fmt(v)).font(.title.bold()).foregroundStyle(Theme.metricColor(field, v))
+            Sparkline(values: vm.signalHistory, color: Theme.metricColor(field, v))
+                .frame(height: 36)
+        }.frame(maxWidth: .infinity).padding(10)
+            .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.metricColor(field, v).opacity(0.6)))
+    }
+    private var footerStrip: some View {
+        let best = vm.signalHistory.max()
+        let trend = (vm.signalHistory.last ?? 0) - (vm.signalHistory.first ?? 0)
+        return Card {
+            HStack(spacing: 8) {
+                VStack { Text("قوة الإشارة").font(.caption2).foregroundStyle(.gray)
+                    Text(fmt(vm.signal.nrRsrp ?? vm.signal.rsrp)).bold().foregroundStyle(.white) }
+                Spacer()
+                VStack { Text("الاتجاه").font(.caption2).foregroundStyle(.gray)
+                    Text(trend >= 0 ? "يتحسن ↑" : "يضعف ↓").bold()
+                        .foregroundStyle(trend >= 0 ? Theme.green : Theme.red) }
+                Spacer()
+                VStack { Text("أفضل قوة إشارة").font(.caption2).foregroundStyle(.gray)
+                    Text(fmt(best)).bold().foregroundStyle(Theme.green) }
+                Spacer()
+                VStack { Text("التغير").font(.caption2).foregroundStyle(.gray)
+                    Text(String(format: "%+.0f", trend)).bold().foregroundStyle(.white) }
+            }
+        }
+    }
+}
+
+struct Sparkline: View {
+    var values: [Double]; var color: Color
+    var body: some View {
+        GeometryReader { geo in
+            let vals = values.isEmpty ? [0.0] : values
+            let minV = vals.min() ?? 0; let maxV = vals.max() ?? 1
+            let range = max(1, maxV - minV)
+            Path { path in
+                for (i, v) in vals.enumerated() {
+                    let x = vals.count == 1 ? geo.size.width / 2
+                        : geo.size.width * CGFloat(i) / CGFloat(vals.count - 1)
+                    let y = geo.size.height - geo.size.height * CGFloat((v - minV) / range)
+                    if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                    else { path.addLine(to: CGPoint(x: x, y: y)) }
+                }
+            }.stroke(color, lineWidth: 2)
+        }
+    }
+}
+
 struct SpeedView: View {
     @EnvironmentObject var vm: RouterViewModel
     @State private var ping: Double?; @State private var down = 0.0; @State private var up = 0.0
@@ -66,23 +298,49 @@ struct OptimizerView: View {
     @EnvironmentObject var vm: RouterViewModel
     @State private var log: [String] = []
     @State private var running = false
+    @State private var auto = true
+    @State private var depth = "متوسط"
+    @State private var server = "عالمي"
     private let combos: [(String, Set<BandOption>, Set<BandOption>)] = [
-        ("N78 وحده", [], [BandOption(number: 78, isNR: true)]),
-        ("N77+N78", [], [BandOption(number: 77, isNR: true), BandOption(number: 78, isNR: true)]),
-        ("B3+N78", [BandOption(number: 3, isNR: false)], [BandOption(number: 78, isNR: true)]),
-        ("B1+B3+N78", [BandOption(number: 1, isNR: false), BandOption(number: 3, isNR: false)], [BandOption(number: 78, isNR: true)]),
+        ("N78P(5G)", [], [BandOption(number: 78, isNR: true)]),
+        ("N77P+N78S(5G)", [], [BandOption(number: 77, isNR: true), BandOption(number: 78, isNR: true)]),
+        ("B3P+N78S", [BandOption(number: 3, isNR: false)], [BandOption(number: 78, isNR: true)]),
+        ("B1P+B3S+N78S", [BandOption(number: 1, isNR: false), BandOption(number: 3, isNR: false)], [BandOption(number: 78, isNR: true)]),
         ("الكل (تلقائي)", [], [])
     ]
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 Card {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("التحسين الذكي").font(.headline).foregroundStyle(.white)
-                        Text("يجرب تركيبات نطاقات، يقيس البنق فعلياً بعد كل تركيبة، ويبقي الأفضل. يرجع للتلقائي عند الفشل.")
-                            .font(.caption).foregroundStyle(.gray)
-                        Button(running ? "جارٍ التحسين…" : "ابدأ التحسين") { Task { await optimize() } }
-                            .buttonStyle(.borderedProminent).disabled(running || !vm.connected)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("محسّن الشبكة").font(.headline).foregroundStyle(.white)
+                        Picker("الوضع", selection: $auto) {
+                            Text("تلقائي").tag(true); Text("يدوي").tag(false)
+                        }.pickerStyle(.segmented)
+                        Picker("العمق", selection: $depth) {
+                            ForEach(["سريع", "متوسط", "عميق"], id: \.self) { Text($0).tag($0) }
+                        }.pickerStyle(.segmented)
+                        Picker("اختر السيرفر", selection: $server) {
+                            ForEach(["عالمي", "ألعاب", "مخصص"], id: \.self) { Text($0).tag($0) }
+                        }.pickerStyle(.segmented)
+                        ForEach(Array(combos.enumerated()), id: \.offset) { _, combo in
+                            HStack {
+                                Text(combo.0).font(.caption.bold()).foregroundStyle(.white)
+                                Spacer()
+                                Text("سيناريو").font(.caption2).foregroundStyle(.gray)
+                            }.padding(10).background(Theme.card2)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                        HStack {
+                            Button(running ? "جارٍ الاختبار…" : "Start Test") { Task { await optimize() } }
+                                .buttonStyle(.borderedProminent).tint(Theme.green)
+                                .disabled(running || !vm.connected)
+                            Button("Stop Test") { running = false }
+                                .buttonStyle(.bordered).tint(Theme.red).disabled(!running)
+                            Spacer()
+                            Text(running ? "Running" : "Ready").font(.caption.bold())
+                                .foregroundStyle(running ? Theme.orange : Theme.green)
+                        }
                     }
                 }
                 Card {
@@ -92,12 +350,13 @@ struct OptimizerView: View {
                     }
                 }
             }.padding()
-        }.background(Theme.bg).navigationTitle("تحسين ذكي")
+        }.background(Theme.bg).navigationTitle("التحسين الذكي")
     }
     private func optimize() async {
         running = true; log = []
-        var best: (String, Double, Set<BandOption>, Set<BandOption>)? 
+        var best: (String, Double, Set<BandOption>, Set<BandOption>)?
         for combo in combos {
+            if !running { break }
             log.append("تجربة: \(combo.0)…")
             do {
                 try await vm.client.setBands(lte: combo.1, nr: combo.2, mode: .auto)
@@ -128,68 +387,260 @@ struct GuidesView: View {
     private let guides: [(String, String)] = [
         ("الاتصال بالراوتر", "كن على واي فاي الراوتر نفسه، أضف الجهاز بعنوانه (غالباً 192.168.8.1) وكلمة مرور صفحة الراوتر، ثم اضغط اتصال. أول مرة بيطلب iOS إذن الشبكة المحلية، اسمح له."),
         ("قراءة الإشارة", "RSRP قوة الإشارة: أعلى من -80 ممتاز، -90 جيد، تحت -110 ضعيف. SINR نقاوة الإشارة: فوق 15 ممتاز. RSRQ جودة: أقرب للصفر أفضل."),
-        ("تغيير IP", "من الرئيسية اضغط تغيير IP. التطبيق يبدل APN الافتراضي ويرجع، أو يطفي ويشغل البيانات، ويتحقق من IP الجديد. انتظر حتى ينتهي ولا تقطع الواي فاي."),
-        ("تغيير DNS", "الخدمات ثم تغيير DNS، اختر قالباً جاهزاً أو اكتب يدوياً ثم تطبيق. قد تحتاج إعادة اتصال الأجهزة بالواي فاي لتأخذ DNS الجديد."),
-        ("قفل الترددات", "اختر نطاقات 4G و5G المطلوبة ثم تطبيق. للألعاب جرّب N78 وحده أو N77+N78، وللتغطية أضف B20/B28. إلغاء القفل يرجع الكل."),
-        ("قفل خلية", "ادخل التردد والنطاق وCell ID من الخلايا الظاهرة ثم قفل. إذا اختفت الخلية قد ينقطع الاتصال، فألغِ القفل عند الحاجة."),
-        ("تنشيط الدمج", "إذا خمل الاتصال وتوقف الدمج، اضغط تنشيط الدمج لإعادة تطبيق النطاقات وإيقاظ الخلايا الثانوية."),
-        ("توجيه الأنتينا", "حرّك الأنتينا ببطء وراقب SINR وRSRP في الرئيسية، ثبّت عند أعلى SINR، واحفظ قراءة لكل مكان للمقارنة."),
-        ("الرسائل SMS", "الخدمات ثم الرسائل: اقرأ وارد الشريحة، أرسل من رقمها، واحذف بالسحب. مفيدة لأكواد التحقق على شريحة الراوتر."),
-        ("التحسين الذكي", "يجرب تركيبات نطاقات ويقيس البنق فعلياً ويبقي الأفضل مع تراجع تلقائي. شغّله وأنت قريب من الراوتر ولا تستخدم الشبكة أثناءه."),
-        ("إعادة التشغيل", "الخدمات ثم إعادة تشغيل الراوتر. ينقطع الاتصال دقيقة تقريباً ثم اتصل من جديد.")
+        ("تغيير IP", "الخدمات ثم تغيير IP ووافق. التطبيق يبدل APN الافتراضي ويرجع، أو يطفي ويشغل البيانات، ويتحقق من IP المودم الجديد."),
+        ("تغيير DNS", "الخدمات ثم تغيير DNS، اختر تلقائي أو يدوياً بمزود وبنقه ثم تطبيق DNS."),
+        ("قفل الترددات", "اختر نطاقات 4G و5G ثم تطبيق. للألعاب جرّب N78 وحده أو N77+N78."),
+        ("قفل خلية", "من الخلايا المجاورة اختر خلية ثم اضافة، أو أدخل بياناتها يدوياً."),
+        ("تنشيط الدمج", "إذا خمل الاتصال اضغط تنشيط الدمج في الرئيسية."),
+        ("توجيه الأنتنينا", "حرّك الأنتنينا ببطء وراقب الرسم اللحظي وأفضل قوة إشارة."),
+        ("الرسائل SMS", "اقرأ وارد الشريحة وأرسل منها واحذف بالسحب."),
+        ("التحسين الذكي", "يجرب سيناريوهات ترددات ويقيس فعلياً ويبقي الأفضل مع تراجع."),
+        ("حظر المواقع والتحكم الأسري", "تُطبق على المودم نفسه من قسم التحكم المتقدم."),
+        ("إعادة التشغيل", "الخدمات ثم إعادة تشغيل. ينقطع الاتصال دقيقة تقريباً.")
     ]
     var filtered: [(String, String)] {
         query.isEmpty ? guides : guides.filter { $0.0.contains(query) || $0.1.contains(query) }
     }
     var body: some View {
-        NavigationStack {
-            List(filtered, id: \.0) { guide in
-                DisclosureGroup(guide.0) { Text(guide.1).font(.subheadline).foregroundStyle(.gray) }
-            }
-            .searchable(text: $query, prompt: "ابحث في الشروحات")
-            .navigationTitle("الشروحات")
+        List(filtered, id: \.0) { guide in
+            DisclosureGroup(guide.0) { Text(guide.1).font(.subheadline).foregroundStyle(.gray) }
         }
+        .searchable(text: $query, prompt: "ابحث في الشروحات")
+        .navigationTitle("الشروحات")
     }
 }
 
 struct SettingsView: View {
     @EnvironmentObject var vm: RouterViewModel
-    @AppStorage("pollSeconds") private var pollSeconds = 3
-    @AppStorage("darkMode") private var darkMode = true
+    @State private var showAdd = false
+    @State private var editing: RouterDevice?
+    @State private var showSupport = false
     var body: some View {
         NavigationStack {
-            Form {
-                Section("أجهزتي") {
-                    ForEach(vm.devices) { device in
+            ScrollView {
+                VStack(spacing: 18) {
+                    displayModes
+                    savedDevices
+                    generalCard
+                    supportCard
+                    aboutCard
+                }.padding()
+            }
+            .background(Theme.bg)
+            .navigationTitle("الإعدادات")
+            .sheet(isPresented: $showAdd) { AddDeviceView() }
+            .sheet(item: $editing) { device in AddDeviceView(editing: device) }
+            .alert("الدعم الفني عبر واتساب", isPresented: $showSupport) {
+                Button("حسناً", role: .cancel) {}
+            } message: { Text("لا يوجد رقم دعم مضبوط في نسختك الشخصية.") }
+        }
+    }
+
+    private var displayModes: some View {
+        VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("طريقة عرض الترددات").font(.headline).foregroundStyle(Theme.purple)
+                Text("هذه الترددات غير صحيحة فقط لمعرفة طريقة عرض الوضع المتقدم لاختيار طريقة العرض المناسبة لمستخدم التطبيق. اضغط أي خانة لإخفائها فتصير شفافة وتختفي من الرئيسية، واضغطها مرة ثانية لترجع.")
+                    .font(.caption).foregroundStyle(Theme.red)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(DisplayMode.allCases) { mode in
+                Card(border: vm.displayMode == mode ? Theme.green : Color.white.opacity(0.08)) {
+                    VStack(spacing: 12) {
                         HStack {
-                            VStack(alignment: .leading) {
-                                Text(device.name).bold()
-                                Text("\(device.model) — \(device.host)").font(.caption).foregroundStyle(.gray)
+                            Button(vm.displayMode == mode ? "✓ تم التحديد" : "اختيار") {
+                                vm.displayMode = mode; vm.persist()
+                            }.font(.caption.bold())
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(vm.displayMode == mode ? Theme.green : Theme.card2)
+                                .foregroundStyle(vm.displayMode == mode ? .black : .white)
+                                .clipShape(Capsule())
+                            Spacer()
+                            Text(mode.title).font(.subheadline.bold()).foregroundStyle(.white)
+                        }
+                        SignalDisplayView(signal: previewSignal, mode: mode,
+                                          hidden: vm.hidden(for: mode), editing: true) { field in
+                            vm.toggleHidden(field, mode: mode)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private var previewSignal: SignalInfo {
+        var s = vm.signal
+        if s.rsrp == nil && s.nrRsrp == nil {
+            s.rsrp = -101; s.rsrq = -19; s.sinr = 11; s.rssi = -84
+            s.nrRsrp = -113; s.nrRsrq = -16; s.nrSinr = 24; s.nrRssi = -72
+            s.band = "B3"; s.pci = "184"; s.earfcn = "1650"; s.lteBw = "20"
+            s.nrBand = "N78"; s.nrPci = "93"; s.nrEarfcn = "647424"; s.nrBw = "100"
+        }
+        return s
+    }
+
+    private var savedDevices: some View {
+        Card(border: Theme.green.opacity(0.45)) {
+            VStack(spacing: 14) {
+                HStack {
+                    Text("\(vm.devices.count)").font(.headline).foregroundStyle(Theme.green)
+                        .frame(width: 52, height: 52)
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.green.opacity(0.5)))
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("الاجهزة المحفوظة").font(.headline).foregroundStyle(Theme.green)
+                        Text("SAVED DEVICES").font(.caption2).foregroundStyle(.gray)
+                    }
+                }
+                ForEach(vm.devices) { device in
+                    VStack(spacing: 12) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.title2).foregroundStyle(.white)
+                                .frame(width: 56, height: 56)
+                                .background(Theme.orange.opacity(0.25))
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(device.name).font(.headline).foregroundStyle(Theme.orange)
+                                Text("IP  \(device.host)").font(.caption).foregroundStyle(.gray)
                             }
                             Spacer()
-                            if vm.selected?.id == device.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green) }
-                        }.contentShape(Rectangle())
-                        .onTapGesture { vm.selected = device }
-                    }.onDelete { offsets in
-                        for i in offsets { vm.removeDevice(vm.devices[i]) }
+                            Circle().fill(vm.selected?.id == device.id && vm.connected ? Theme.green : Color.gray)
+                                .frame(width: 12, height: 12)
+                        }
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text("USER").font(.caption2).foregroundStyle(.gray)
+                                Text(device.username).foregroundStyle(.white)
+                            }
+                            Spacer()
+                            VStack(alignment: .leading) {
+                                Text("PASS").font(.caption2).foregroundStyle(.gray)
+                                Text(vm.password(for: device).isEmpty ? "—" : "••••••••").foregroundStyle(.white)
+                            }
+                            Spacer()
+                        }
+                        HStack(spacing: 10) {
+                            Button {
+                                vm.selected = device
+                                Task { await vm.connect() }
+                            } label: {
+                                Image(systemName: "arrow.right.to.line").frame(maxWidth: .infinity)
+                            }.buttonStyle(.bordered).tint(Theme.green)
+                            Button { editing = device } label: {
+                                Image(systemName: "pencil").frame(maxWidth: .infinity)
+                            }.buttonStyle(.bordered).tint(Theme.accent)
+                            Button(role: .destructive) { vm.removeDevice(device) } label: {
+                                Image(systemName: "trash").frame(maxWidth: .infinity)
+                            }.buttonStyle(.bordered).tint(Theme.red)
+                        }
+                    }.padding(14).background(Theme.card2)
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                }
+                Button { showAdd = true } label: {
+                    HStack {
+                        Image(systemName: "chevron.left").foregroundStyle(Theme.green)
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text("اضافة").bold().foregroundStyle(Theme.green)
+                            Text("Router").font(.caption).foregroundStyle(.gray)
+                        }
+                        Image(systemName: "plus").font(.title3.bold()).foregroundStyle(Theme.green)
+                            .frame(width: 52, height: 52)
+                            .background(Theme.green.opacity(0.15))
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }.padding(12)
+                }.buttonStyle(.plain)
+                    .background(Theme.green.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+            }
+        }
+    }
+
+    private var generalCard: some View {
+        Card {
+            VStack(spacing: 0) {
+                HStack {
+                    Toggle("", isOn: Binding(get: { vm.autoConnect },
+                                              set: { vm.autoConnect = $0; vm.persist() }))
+                        .labelsHidden().tint(Theme.green)
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("الاتصال بالجهاز الافتراضي تلقائياً").foregroundStyle(.white).bold()
+                        Text("AUTO CONNECT").font(.caption2).foregroundStyle(.gray)
                     }
-                }
-                Section("المظهر والتحديث") {
-                    Toggle("الوضع الداكن", isOn: $darkMode)
-                    Stepper("تحديث الإشارة كل \(pollSeconds) ثوانٍ", value: $pollSeconds, in: 2...15)
-                }
-                Section("قراءات محفوظة") {
-                    ForEach(vm.readings.prefix(20)) { r in
-                        RowItem(title: r.place, value: "\(r.score)/100")
+                    Image(systemName: "laptopcomputer.and.iphone").foregroundStyle(Theme.green)
+                }.padding(.vertical, 12)
+                Divider().background(Color.white.opacity(0.2))
+                HStack {
+                    Text("ثانية").foregroundStyle(.gray)
+                    Stepper("\(vm.refreshSeconds)", value: Binding(
+                        get: { vm.refreshSeconds },
+                        set: { vm.refreshSeconds = $0; vm.persist(); if vm.connected { vm.startPolling() } }),
+                        in: 1...15).labelsHidden()
+                    Text("\(vm.refreshSeconds)").bold().foregroundStyle(.white)
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("مدة التحديث").foregroundStyle(.white).bold()
+                        Text("REFRESH INTERVAL").font(.caption2).foregroundStyle(.gray)
                     }
-                    if vm.readings.isEmpty { Text("لا قراءات محفوظة.").foregroundStyle(.gray) }
+                    Image(systemName: "arrow.clockwise").foregroundStyle(Theme.accent)
+                }.padding(.vertical, 12)
+                Divider().background(Color.white.opacity(0.2))
+                HStack {
+                    Picker("", selection: Binding(get: { vm.language },
+                                                   set: { vm.language = $0; vm.persist() })) {
+                        ForEach(["العربية", "English"], id: \.self) { Text($0).tag($0) }
+                    }.labelsHidden()
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("اللغة").foregroundStyle(.white).bold()
+                        Text("LANGUAGE").font(.caption2).foregroundStyle(.gray)
+                    }
+                    Image(systemName: "globe").foregroundStyle(Theme.accent)
+                }.padding(.vertical, 12)
+                Divider().background(Color.white.opacity(0.2))
+                HStack {
+                    Picker("", selection: Binding(get: { vm.themeName },
+                                                   set: { vm.themeName = $0; vm.persist() })) {
+                        ForEach(["غامق", "فاتح"], id: \.self) { Text($0).tag($0) }
+                    }.labelsHidden()
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("الثيم").foregroundStyle(.white).bold()
+                        Text("APPEARANCE").font(.caption2).foregroundStyle(.gray)
+                    }
+                    Image(systemName: "paintpalette.fill").foregroundStyle(Theme.purple)
+                }.padding(.vertical, 12)
+            }
+        }
+    }
+
+    private var supportCard: some View {
+        Button { showSupport = true } label: {
+            HStack {
+                Spacer()
+                Text("الدعم الفني عبر واتساب").bold().foregroundStyle(Theme.green)
+                Image(systemName: "message.fill").font(.title2).foregroundStyle(Theme.green)
+                    .frame(width: 56, height: 56)
+                    .background(Theme.green.opacity(0.15))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+            }.padding(14)
+        }.buttonStyle(.plain)
+            .background(Theme.green.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.green.opacity(0.4)))
+    }
+
+    private var aboutCard: some View {
+        Card {
+            HStack {
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("حول التطبيق").bold().foregroundStyle(.white)
+                    Text("مدير الراوتر - الإصدار 1.1").font(.caption).foregroundStyle(.gray)
+                    Text("كل الميزات مفتوحة بدون اشتراك").font(.caption).foregroundStyle(Theme.green)
                 }
-                Section("حول") {
-                    RowItem(title: "الإصدار", value: "1.0")
-                    Text("مدير راوتر هواوي شخصي. يعمل فقط على شبكة الراوتر المحلية، وكلمات المرور في Keychain، وبدون تغيير IMEI.")
-                        .font(.caption).foregroundStyle(.gray)
-                }
-            }.navigationTitle("الإعدادات")
+                Image(systemName: "info.circle.fill").font(.title).foregroundStyle(.gray)
+            }
         }
     }
 }

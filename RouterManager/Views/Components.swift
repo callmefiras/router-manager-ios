@@ -1,43 +1,56 @@
 import SwiftUI
 
 enum Theme {
-    static let bg = Color(red: 0.05, green: 0.06, blue: 0.09)
-    static let card = Color(red: 0.10, green: 0.12, blue: 0.17)
-    static let accent = Color(red: 0.25, green: 0.75, blue: 1.0)
-    static let green = Color(red: 0.25, green: 0.9, blue: 0.55)
-    static let orange = Color(red: 1.0, green: 0.65, blue: 0.25)
+    static let bg = Color.black
+    static let card = Color(red: 0.07, green: 0.09, blue: 0.13)
+    static let card2 = Color(red: 0.10, green: 0.12, blue: 0.18)
+    static let accent = Color(red: 0.35, green: 0.75, blue: 1.0)
+    static let purple = Color(red: 0.62, green: 0.45, blue: 1.0)
+    static let green = Color(red: 0.25, green: 0.9, blue: 0.45)
+    static let orange = Color(red: 1.0, green: 0.62, blue: 0.2)
     static let red = Color(red: 1.0, green: 0.35, blue: 0.4)
+    static let yellow = Color(red: 1.0, green: 0.85, blue: 0.25)
+    static func metricColor(_ field: String, _ v: Double?) -> Color {
+        guard let v else { return .gray }
+        switch field {
+        case "rsrp": return v > -90 ? green : (v > -105 ? yellow : red)
+        case "sinr": return v > 15 ? green : (v > 5 ? yellow : orange)
+        case "rsrq": return v > -10 ? green : (v > -15 ? yellow : orange)
+        default: return v > -70 ? green : (v > -85 ? yellow : red)
+        }
+    }
 }
 
 struct Card<Content: View>: View {
+    var border: Color = Color.white.opacity(0.08)
     @ViewBuilder var content: Content
     var body: some View {
-        content.padding(16)
+        content.padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card)
             .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(border, lineWidth: 1))
     }
 }
 
 struct GaugeView: View {
     var title: String; var value: Double?; var unit: String
-    var minV: Double; var maxV: Double
+    var minV: Double; var maxV: Double; var color: Color = Theme.green
     var body: some View {
         let fraction = value.map { min(1, max(0, ($0 - minV) / (maxV - minV))) } ?? 0
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
+            Text(title).font(.caption2).foregroundStyle(.gray)
             ZStack {
-                Circle().stroke(Color.white.opacity(0.12), lineWidth: 8)
+                Circle().stroke(Color.white.opacity(0.12), lineWidth: 7)
                 Circle().trim(from: 0, to: fraction)
-                    .stroke(fraction > 0.6 ? Theme.green : (fraction > 0.35 ? Theme.orange : Theme.red),
-                            style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                    .stroke(color, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 VStack(spacing: 0) {
                     Text(value.map { String(format: "%.0f", $0) } ?? "—")
-                        .font(.system(size: 20, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        .font(.system(size: 19, weight: .bold, design: .rounded)).foregroundStyle(color)
                     Text(unit).font(.caption2).foregroundStyle(.gray)
                 }
-            }.frame(width: 86, height: 86)
-            Text(title).font(.caption).foregroundStyle(.gray)
+            }.frame(width: 78, height: 78)
         }
     }
 }
@@ -54,22 +67,240 @@ struct RowItem: View {
 }
 
 struct ServiceTile: View {
-    var icon: String; var title: String; var color: Color = Theme.accent
+    var icon: String; var title: String; var subtitle: String = ""
+    var color: Color = Theme.accent
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon).font(.title2).foregroundStyle(color)
+        VStack(spacing: 8) {
+            Image(systemName: icon).font(.title3).foregroundStyle(.white)
                 .frame(width: 52, height: 52)
-                .background(color.opacity(0.15)).clipShape(RoundedRectangle(cornerRadius: 14))
-            Text(title).font(.caption).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
-        }.frame(maxWidth: .infinity).padding(.vertical, 12)
+                .background(color).clipShape(RoundedRectangle(cornerRadius: 14))
+            Text(title).font(.caption.bold()).foregroundStyle(.white)
+                .multilineTextAlignment(.center).lineLimit(2)
+            if !subtitle.isEmpty {
+                Text(subtitle).font(.caption2).foregroundStyle(.gray).lineLimit(1)
+            }
+        }.frame(maxWidth: .infinity, minHeight: 104).padding(.vertical, 10)
             .background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07)))
+    }
+}
+
+struct SectionTitle: View {
+    var ar: String; var en: String
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(ar).font(.headline).foregroundStyle(.white)
+                Text(en).font(.caption2).foregroundStyle(.gray)
+            }
+            Spacer()
+        }
     }
 }
 
 func formatRate(_ bytesPerSecond: Double) -> String {
-    let mbps = bytesPerSecond * 8 / 1_000_000
-    return String(format: "%.1f Mbps", mbps)
+    String(format: "%.1f Mbps", bytesPerSecond * 8 / 1_000_000)
 }
 func formatBytes(_ bytes: Double) -> String {
     ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+}
+func fmt(_ v: Double?) -> String { v.map { String(format: "%.0f", $0) } ?? "—" }
+
+/// خانة قابلة للإخفاء الشفاف في معاينة الإعدادات
+struct Hideable<Content: View>: View {
+    var field: String; var hidden: Set<String>; var editing: Bool
+    var onTap: (String) -> Void
+    @ViewBuilder var content: Content
+    var body: some View {
+        content
+            .opacity(hidden.contains(field) ? 0.18 : 1)
+            .onTapGesture { if editing { onTap(field) } }
+    }
+}
+
+/// عرض الترددات النشطة بالطريقة المختارة (5 طرق) مع إخفاء الخانات
+struct SignalDisplayView: View {
+    var signal: SignalInfo
+    var mode: DisplayMode
+    var hidden: Set<String> = []
+    var editing: Bool = false
+    var onToggle: (String) -> Void = { _ in }
+
+    private var is5G: Bool { signal.nrRsrp != nil || !signal.nrBand.isEmpty }
+    private var mainBand: String { is5G ? (signal.nrBand.isEmpty ? "N78" : signal.nrBand) : (signal.band.isEmpty ? "B3" : signal.band) }
+    private var mainType: String { is5G ? "5G" : "4G" }
+    private var mainBw: String { is5G ? signal.nrBw : signal.lteBw }
+    private var mainChannel: String { is5G ? signal.nrEarfcn : signal.earfcn }
+    private var mainCell: String { is5G ? signal.nrPci : signal.pci }
+    private var rsrp: Double? { is5G ? (signal.nrRsrp ?? signal.rsrp) : signal.rsrp }
+    private var sinr: Double? { is5G ? (signal.nrSinr ?? signal.sinr) : signal.sinr }
+    private var rsrq: Double? { is5G ? (signal.nrRsrq ?? signal.rsrq) : signal.rsrq }
+    private var rssi: Double? { is5G ? (signal.nrRssi ?? signal.rssi) : signal.rssi }
+
+    var body: some View {
+        switch mode {
+        case .gauges: gauges
+        case .coloredCards: colored
+        case .primary: primary
+        case .sideBySide: sideBySide
+        case .table: table
+        }
+    }
+
+    private func chip(_ field: String, _ label: String, _ value: String, _ color: Color) -> some View {
+        Hideable(field: field, hidden: hidden, editing: editing, onTap: onToggle) {
+            VStack(spacing: 2) {
+                Text(label).font(.caption2).foregroundStyle(.gray)
+                Text(value.isEmpty ? "—" : value).font(.subheadline.bold()).foregroundStyle(color)
+            }.frame(maxWidth: .infinity).padding(.vertical, 8)
+                .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.5)))
+        }
+    }
+    private var headerChips: some View {
+        HStack(spacing: 8) {
+            chip("type", "النوع", mainType, is5G ? Theme.purple : Theme.green)
+            chip("band", "التردد", mainBand, is5G ? Theme.purple : Theme.green)
+            chip("cell", "الخلية", mainCell, .white)
+            chip("channel", "القناة", mainChannel, .white)
+            chip("bw", "عرض الموجة", mainBw.isEmpty ? "—" : "\(mainBw) MHz", Theme.accent)
+        }
+    }
+    private func metricTile(_ field: String, _ label: String, _ v: Double?) -> some View {
+        Hideable(field: field, hidden: hidden, editing: editing, onTap: onToggle) {
+            VStack(spacing: 2) {
+                Text(label).font(.caption2).foregroundStyle(.gray)
+                Text(fmt(v)).font(.title3.bold()).foregroundStyle(Theme.metricColor(field, v))
+            }.frame(maxWidth: .infinity).padding(.vertical, 10)
+                .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.metricColor(field, v), lineWidth: 1.5))
+        }
+    }
+    private var metricTiles: some View {
+        HStack(spacing: 8) {
+            metricTile("rsrp", "Rsrp قوة الإشارة", rsrp)
+            metricTile("sinr", "Sinr التشويش", sinr)
+            metricTile("rsrq", "Rsrq الجودة", rsrq)
+            metricTile("rssi", "Rssi الاستقبال", rssi)
+        }
+    }
+    private var secondaryRow: some View {
+        Hideable(field: "secondary", hidden: hidden, editing: editing, onTap: onToggle) {
+            HStack {
+                Text("ثانوي").font(.caption.bold()).foregroundStyle(.gray)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .overlay(Capsule().stroke(Color.gray.opacity(0.5)))
+                Spacer()
+                Text(signal.earfcn.isEmpty ? "—" : signal.earfcn).foregroundStyle(.white)
+                Spacer()
+                Text(signal.pci.isEmpty ? "—" : signal.pci).foregroundStyle(.white)
+                Spacer()
+                Text(signal.band.isEmpty ? "B1" : signal.band).foregroundStyle(Theme.green).bold()
+            }.font(.subheadline).padding(10)
+                .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+    }
+    private var gauges: some View {
+        VStack(spacing: 12) {
+            headerChips
+            HStack(spacing: 6) {
+                Hideable(field: "rsrp", hidden: hidden, editing: editing, onTap: onToggle) {
+                    GaugeView(title: "Rsrp قوة الإشارة", value: rsrp, unit: "dBm", minV: -120, maxV: -70, color: Theme.metricColor("rsrp", rsrp))
+                }
+                Hideable(field: "sinr", hidden: hidden, editing: editing, onTap: onToggle) {
+                    GaugeView(title: "Sinr التشويش", value: sinr, unit: "dB", minV: -5, maxV: 30, color: Theme.metricColor("sinr", sinr))
+                }
+                Hideable(field: "rsrq", hidden: hidden, editing: editing, onTap: onToggle) {
+                    GaugeView(title: "Rsrq الجودة", value: rsrq, unit: "dB", minV: -20, maxV: -3, color: Theme.metricColor("rsrq", rsrq))
+                }
+                Hideable(field: "rssi", hidden: hidden, editing: editing, onTap: onToggle) {
+                    GaugeView(title: "Rssi الاستقبال", value: rssi, unit: "dBm", minV: -100, maxV: -50, color: Theme.metricColor("rssi", rssi))
+                }
+            }
+            secondaryRow
+        }
+    }
+    private var colored: some View {
+        VStack(spacing: 12) { headerChips; metricTiles; secondaryRow }
+    }
+    private var primary: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                chip("primary", "أساسي", "أساسي", Theme.green)
+                chip("type", "النوع", mainType, Theme.purple)
+                Spacer()
+                chip("band", "التردد", mainBand, Theme.purple)
+                chip("bw", "عرض الموجة", mainBw.isEmpty ? "—" : "\(mainBw) MHz", Theme.accent)
+            }
+            HStack(spacing: 8) {
+                chip("cell", "الخلية", mainCell, .white)
+                chip("channel", "القناة", mainChannel, .white)
+            }
+            metricTiles
+        }
+    }
+    private func miniCard(type: String, band: String, bw: String, cell: String, channel: String,
+                          r1: Double?, r2: Double?, r3: Double?, r4: Double?) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Text(type).font(.caption.bold()).foregroundStyle(type == "5G" ? Theme.purple : Theme.green)
+                Text(band.isEmpty ? "—" : band).font(.subheadline.bold()).foregroundStyle(type == "5G" ? Theme.purple : Theme.green)
+                Text(bw.isEmpty ? "" : "\(bw) MHz").font(.caption2).foregroundStyle(Theme.accent)
+            }
+            HStack(spacing: 6) {
+                chip("cell", "الخلية", cell, .white)
+                chip("channel", "القناة", channel, .white)
+            }
+            HStack(spacing: 4) {
+                VStack { Text("Rsrp").font(.caption2).foregroundStyle(.gray); Text(fmt(r1)).bold().foregroundStyle(Theme.metricColor("rsrp", r1)) }
+                VStack { Text("Sinr").font(.caption2).foregroundStyle(.gray); Text(fmt(r2)).bold().foregroundStyle(Theme.metricColor("sinr", r2)) }
+                VStack { Text("Rsrq").font(.caption2).foregroundStyle(.gray); Text(fmt(r3)).bold().foregroundStyle(Theme.metricColor("rsrq", r3)) }
+                VStack { Text("Rssi").font(.caption2).foregroundStyle(.gray); Text(fmt(r4)).bold().foregroundStyle(Theme.metricColor("rssi", r4)) }
+            }.font(.caption)
+        }.frame(maxWidth: .infinity).padding(10)
+            .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+    private var sideBySide: some View {
+        HStack(spacing: 10) {
+            miniCard(type: "5G", band: signal.nrBand, bw: signal.nrBw, cell: signal.nrPci, channel: signal.nrEarfcn,
+                     r1: signal.nrRsrp, r2: signal.nrSinr, r3: signal.nrRsrq, r4: signal.nrRssi ?? signal.rssi)
+            miniCard(type: "4G", band: signal.band, bw: signal.lteBw, cell: signal.pci, channel: signal.earfcn,
+                     r1: signal.rsrp, r2: signal.sinr, r3: signal.rsrq, r4: signal.rssi)
+        }
+    }
+    private var table: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(["Type النوع", "Band التردد", "ARFCN القناة", "PCI الخلية", "RSRP", "SINR", "RSRQ", "RSSI"], id: \.self) { h in
+                    Text(h).font(.caption2).foregroundStyle(.gray).frame(maxWidth: .infinity)
+                }
+            }
+            HStack(spacing: 4) {
+                Text(mainType).frame(maxWidth: .infinity)
+                Text(mainBand).foregroundStyle(Theme.purple).frame(maxWidth: .infinity)
+                Text(mainChannel.isEmpty ? "—" : mainChannel).frame(maxWidth: .infinity)
+                Text(mainCell.isEmpty ? "—" : mainCell).frame(maxWidth: .infinity)
+                Text(fmt(rsrp)).foregroundStyle(Theme.metricColor("rsrp", rsrp)).frame(maxWidth: .infinity)
+                Text(fmt(sinr)).foregroundStyle(Theme.metricColor("sinr", sinr)).frame(maxWidth: .infinity)
+                Text(fmt(rsrq)).foregroundStyle(Theme.metricColor("rsrq", rsrq)).frame(maxWidth: .infinity)
+                Text(fmt(rssi)).foregroundStyle(Theme.metricColor("rssi", rssi)).frame(maxWidth: .infinity)
+            }.font(.caption.bold()).foregroundStyle(.white).padding(.vertical, 12)
+                .background(Theme.green.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.green, lineWidth: 1.5))
+            Text("التردد الأساسي محدد بالإطار الأخضر").font(.caption).foregroundStyle(Theme.green)
+        }
+    }
+}
+
+struct ProcessingOverlay: View {
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.65).ignoresSafeArea()
+            VStack(spacing: 16) {
+                Image(systemName: "wifi.router.fill").font(.largeTitle).foregroundStyle(Theme.accent)
+                Text("جاري المعالجة، الرجاء الانتظار...").foregroundStyle(.white).bold()
+                ProgressView().tint(Theme.accent)
+            }.padding(28).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 20))
+        }
+    }
 }
