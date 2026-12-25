@@ -47,3 +47,12 @@ xcodebuild -exportArchive -archivePath build/RouterManager.xcarchive \
 - محاولات دخول خاطئة متكررة قد تقفل الحساب مؤقتاً — التطبيق يحدّ المحاولات.
 - لا يعمل من بيانات الجوال ولا عن بُعد؛ الشبكة المحلية فقط.
 - أيقونة التطبيق مكانها محجوز في `Assets.xcassets` وتحتاج صوراً فعلية قبل النشر.
+
+## تحديث 1.1 — الشكل النهائي وإصلاح appIdName
+- رئيسية/خلايا مجاورة/خدمات/إعدادات بخمس طرق عرض وإخفاء شفاف للخانات، أجهزة محفوظة، وضع انتينا.
+- كل الميزات مفتوحة بدون اشتراك. تنفيذ فعلي عبر HiLink على واي فاي المودم.
+- إصلاح خطأ `No value was provided for the parameter 'appIdName'`: Info.plist مكتمل
+  (CFBundleExecutable/Identifier/DisplayName لاتيني)، ملف Entitlements، أيقونة،
+  وGitHub Actions يوقّع Ad-hoc مع Entitlements ملموسة ويتحقق بـ codesign قبل ضغط IPA.
+- البناء: ارفع المشروع إلى repo `callmefiras/router-manager-ios` ثم Actions →
+  Build unsigned IPA → نزّل Artifact `RouterManager-unsigned-ipa` ووقّعه بشهادتك.
