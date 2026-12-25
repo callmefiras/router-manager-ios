@@ -1,0 +1,116 @@
+import Foundation
+
+struct RouterDevice: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var host: String = "192.168.8.1"
+    var username: String = "admin"
+    var model: String = "Huawei CPE"
+    // كلمة المرور لا تُحفظ هنا أبداً؛ تُحفظ في Keychain بمفتاح id
+}
+
+struct SignalInfo: Equatable {
+    var rsrp: Double?; var rsrq: Double?; var sinr: Double?; var rssi: Double?
+    var nrRsrp: Double?; var nrRsrq: Double?; var nrSinr: Double?
+    var band: String = ""; var pci: String = ""; var earfcn: String = ""
+    var cellId: String = ""; var networkType: String = ""
+    var score: Int {
+        var s = 0.0; var n = 0.0
+        if let v = rsrp { s += min(100, max(0, (v + 120) / 50 * 100)); n += 1 }
+        if let v = sinr { s += min(100, max(0, (v + 5) / 30 * 100)); n += 1 }
+        if let v = rsrq { s += min(100, max(0, (v + 20) / 17 * 100)); n += 1 }
+        return n == 0 ? 0 : Int(s / n)
+    }
+}
+
+struct CellInfo: Identifiable, Equatable {
+    var id = UUID()
+    var pci: String = ""; var earfcn: String = ""; var band: String = ""
+    var rsrp: Double?; var rsrq: Double?; var sinr: Double?
+    var isPrimary: Bool = false
+}
+
+struct DeviceInfo: Equatable {
+    var deviceName = ""; var serial = ""; var imei = ""; var imsi = ""
+    var hardwareVersion = ""; var softwareVersion = ""; var wanIP = ""
+    var macAddress = ""; var uptime = ""
+}
+
+struct TrafficInfo: Equatable {
+    var downloadRate: Double = 0; var uploadRate: Double = 0
+    var totalDownload: Double = 0; var totalUpload: Double = 0
+    var connectTime: Int = 0
+}
+
+struct APNProfile: Identifiable, Equatable {
+    var id: String; var name: String; var apn: String
+    var username: String = ""; var isDefault: Bool = false
+}
+
+struct ConnectedHost: Identifiable, Equatable {
+    var id = UUID()
+    var name: String = ""; var ip: String = ""; var mac: String = ""
+    var isActive: Bool = true
+}
+
+struct SMSMessage: Identifiable, Equatable {
+    var id: String; var phone: String; var content: String
+    var date: String; var isRead: Bool
+}
+
+enum NetworkMode: String, CaseIterable, Identifiable {
+    case auto = "00", only4G = "03", only5G = "08", prefer5G = "0302"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: return "تلقائي"
+        case .only4G: return "4G فقط"
+        case .only5G: return "5G فقط"
+        case .prefer5G: return "تفضيل 5G"
+        }
+    }
+}
+
+struct BandOption: Identifiable, Hashable {
+    var id: String { "\(isNR ? "N" : "B")\(number)" }
+    var number: Int; var isNR: Bool
+    var label: String { isNR ? "N\(number)" : "B\(number)" }
+    // بت القناع في واجهة HiLink الكلاسيكية: النطاق n يقابل البت (n-1)
+    var maskBit: UInt64 { number >= 1 && number <= 64 ? (UInt64(1) << UInt64(number - 1)) : 0 }
+}
+
+enum Bands {
+    static let lte: [BandOption] = [1, 3, 5, 7, 8, 20, 28, 32, 38, 40, 41, 42, 43].map { BandOption(number: $0, isNR: false) }
+    static let nr: [BandOption] = [1, 3, 5, 7, 8, 20, 28, 38, 40, 41, 77, 78, 79].map { BandOption(number: $0, isNR: true) }
+    static func mask(_ selected: Set<BandOption>) -> String {
+        var m: UInt64 = 0
+        for b in selected { m |= b.maskBit }
+        return String(format: "%llX", m)
+    }
+}
+
+struct Reading: Codable, Identifiable {
+    var id = UUID(); var date = Date(); var place: String
+    var rsrp: Double?; var sinr: Double?; var score: Int
+}
+
+struct SpeedResult: Codable, Identifiable {
+    var id = UUID(); var date = Date()
+    var pingMs: Double; var downloadMbps: Double; var uploadMbps: Double
+}
+
+enum RouterError: LocalizedError {
+    case notConnected, badHost, http(Int), api(String), loginFailed, sessionExpired, timeout, invalidResponse
+    var errorDescription: String? {
+        switch self {
+        case .notConnected: return "غير متصل بالراوتر. تأكد أنك على واي فاي الراوتر نفسه."
+        case .badHost: return "عنوان الراوتر غير صحيح."
+        case .http(let c): return "رد الراوتر برمز \(c)."
+        case .api(let m): return "خطأ من الراوتر: \(m)"
+        case .loginFailed: return "فشل تسجيل الدخول. تحقق من اسم المستخدم وكلمة المرور، وانتبه لقفل المحاولات."
+        case .sessionExpired: return "انتهت الجلسة، أعد الاتصال."
+        case .timeout: return "انتهت مهلة الاتصال بالراوتر."
+        case .invalidResponse: return "رد غير مفهوم من الراوتر."
+        }
+    }
+}

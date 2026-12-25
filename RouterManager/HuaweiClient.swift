@@ -1,0 +1,353 @@
+import Foundation
+
+/// عميل واجهة Huawei HiLink المحلية (XML تحت /api/...).
+/// يعمل فقط والجوال على شبكة الراوتر نفسه. لا يغيّر IMEI أبداً.
+actor HuaweiClient {
+    private var host: String = ""
+    private var token: String = ""
+    private var sessionCookie: String = ""
+    private(set) var isLoggedIn = false
+    private var username = "admin"
+    private var password = ""
+
+    private lazy var session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 10
+        cfg.timeoutIntervalForResource = 20
+        cfg.httpCookieStorage = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: cfg)
+    }()
+
+    // MARK: - HTTP الأساسي
+    private func request(path: String, method: String = "GET", body: String? = nil) async throws -> String {
+        guard !host.isEmpty, let url = URL(string: "http://\(host)\(path)") else { throw RouterError.badHost }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "__RequestVerificationToken") }
+        if !sessionCookie.isEmpty { req.setValue(sessionCookie, forHTTPHeaderField: "Cookie") }
+        if let body { req.httpBody = Data(body.utf8) }
+        do {
+            let (data, response) = try await session.data(for: req)
+            if let http = response as? HTTPURLResponse {
+                if let cookie = http.value(forHTTPHeaderField: "Set-Cookie") {
+                    // نحتفظ بأول جزء (SessionID=...) فقط
+                    sessionCookie = cookie.components(separatedBy: ";").first ?? cookie
+                }
+                if http.statusCode >= 400 { throw RouterError.http(http.statusCode) }
+            }
+            let text = String(data: data, encoding: .utf8) ?? ""
+            if let code = Self.tag("code", in: text), code != "0", text.contains("<error>") {
+                if code == "125002" || code == "125003" { isLoggedIn = false; throw RouterError.sessionExpired }
+                throw RouterError.api(code)
+            }
+            return text
+        } catch let e as RouterError { throw e }
+        catch let e as URLError where e.code == .timedOut { throw RouterError.timeout }
+        catch { throw RouterError.notConnected }
+    }
+
+    static func tag(_ name: String, in xml: String) -> String? {
+        guard let r = xml.range(of: "<\(name)>"), let e = xml.range(of: "</\(name)>", range: r.upperBound..<xml.endIndex) else { return nil }
+        return String(xml[r.upperBound..<e.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    static func blocks(_ name: String, in xml: String) -> [String] {
+        var out: [String] = []; var rest = xml[...]
+        while let r = rest.range(of: "<\(name)>"), let e = rest.range(of: "</\(name)>", range: r.upperBound..<rest.endIndex) {
+            out.append(String(rest[r.upperBound..<e.lowerBound])); rest = rest[e.upperBound...]
+        }
+        return out
+    }
+    private func num(_ name: String, in xml: String) -> Double? {
+        guard let v = Self.tag(name, in: xml) else { return nil }
+        return Double(v.replacingOccurrences(of: "dBm", with: "").replacingOccurrences(of: "dB", with: "").trimmingCharacters(in: .whitespaces))
+    }
+
+    // MARK: - الجلسة والدخول
+    private func fetchSesTok() async throws {
+        let xml = try await request(path: "/api/webserver/SesTokInfo")
+        if let sid = Self.tag("SessionID", in: xml) { sessionCookie = "SessionID=\(sid)" }
+        if let tok = Self.tag("TokInfo", in: xml) { token = tok }
+    }
+
+    func connect(host: String, username: String, password: String) async throws {
+        self.host = host.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        self.username = username; self.password = password
+        isLoggedIn = false; token = ""; sessionCookie = ""
+        try await fetchSesTok()
+        if (try? await scramLogin()) == true { isLoggedIn = true; return }
+        try await fetchSesTok()
+        if (try? await legacyLogin()) == true { isLoggedIn = true; return }
+        throw RouterError.loginFailed
+    }
+
+    /// SCRAM الحديث (H155/H158): challenge_login ثم authentication_login
+    private func scramLogin() async throws -> Bool {
+        let clientNonce = Crypto.randomNonce()
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><username>\(username)</username><firstnonce>\(clientNonce)</firstnonce><mode>1</mode></request>"
+        let xml = try await request(path: "/api/user/challenge_login", method: "POST", body: body)
+        guard let saltHex = Self.tag("salt", in: xml),
+              let serverNonce = Self.tag("servernonce", in: xml),
+              let iterStr = Self.tag("iterations", in: xml), let iterations = Int(iterStr),
+              let salt = Crypto.data(fromHex: saltHex) ?? Data(base64Encoded: saltHex),
+              let salted = Crypto.pbkdf2(password: password, salt: salt, iterations: iterations) else { return false }
+        let clientKey = Crypto.hmacSHA256(key: salted, message: Data("Client Key".utf8))
+        let storedKey = Crypto.sha256(clientKey)
+        let authMessage = "\(clientNonce),\(serverNonce),\(serverNonce)"
+        let signature = Crypto.hmacSHA256(key: storedKey, message: Data(authMessage.utf8))
+        let proof = Crypto.hex(Crypto.xor(clientKey, signature))
+        try await fetchSesTok()
+        let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce></request>"
+        let xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2)
+        return xml2.contains("<response>OK</response>") || Self.tag("code", in: xml2) == nil
+    }
+
+    /// الطرق القديمة: password_type=4 بعدة صيغ معروفة، بحد أقصى 3 محاولات
+    private func legacyLogin() async throws -> Bool {
+        let b64pass = Data(password.utf8).base64EncodedString()
+        let shaB64 = Crypto.sha256(Data(password.utf8)).base64EncodedString()
+        let candidates: [String] = [
+            Data(Crypto.sha256Hex(username + shaB64 + token).utf8).base64EncodedString(),
+            shaB64,
+            b64pass
+        ]
+        for candidate in candidates {
+            try await fetchSesTok()
+            let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Username>\(username)</Username><Password>\(candidate)</Password><password_type>4</password_type></request>"
+            if let xml = try? await request(path: "/api/user/login", method: "POST", body: body),
+               xml.contains("<response>OK</response>") {
+                _ = try? await request(path: "/api/user/state-login", method: "POST", body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request></request>")
+                return true
+            }
+        }
+        return false
+    }
+
+    func disconnect() async {
+        _ = try? await request(path: "/api/user/logout", method: "POST",
+                                body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Logout>1</Logout></request>")
+        isLoggedIn = false; token = ""; sessionCookie = ""; password = ""
+    }
+
+    private func ensureSession() async throws {
+        if !isLoggedIn { try await connect(host: host, username: username, password: password) }
+    }
+    private func get(_ path: String) async throws -> String {
+        try await ensureSession()
+        do { return try await request(path: path) }
+        catch RouterError.sessionExpired {
+            try await connect(host: host, username: username, password: password)
+            return try await request(path: path)
+        }
+    }
+    private func post(_ path: String, _ body: String) async throws -> String {
+        try await ensureSession()
+        try await fetchSesTok()
+        do { return try await request(path: path, method: "POST", body: body) }
+        catch RouterError.sessionExpired {
+            try await connect(host: host, username: username, password: password)
+            try await fetchSesTok()
+            return try await request(path: path, method: "POST", body: body)
+        }
+    }
+
+    // MARK: - القراءة
+    func signal() async throws -> SignalInfo {
+        let xml = try await get("/api/device/signal")
+        var s = SignalInfo()
+        s.rsrp = num("rsrp", in: xml); s.rsrq = num("rsrq", in: xml)
+        s.sinr = num("sinr", in: xml); s.rssi = num("rssi", in: xml)
+        s.nrRsrp = num("nrrsrp", in: xml); s.nrRsrq = num("nrrsrq", in: xml); s.nrSinr = num("nrsinr", in: xml)
+        s.band = Self.tag("band", in: xml) ?? Self.tag("nrband", in: xml) ?? ""
+        s.pci = Self.tag("pci", in: xml) ?? ""; s.earfcn = Self.tag("earfcn", in: xml) ?? Self.tag("nrarfcn", in: xml) ?? ""
+        s.cellId = Self.tag("cell_id", in: xml) ?? ""
+        s.networkType = s.nrRsrp != nil ? "5G" : "4G"
+        return s
+    }
+    func deviceInfo() async throws -> DeviceInfo {
+        let xml = try await get("/api/device/information")
+        var d = DeviceInfo()
+        d.deviceName = Self.tag("DeviceName", in: xml) ?? ""
+        d.serial = Self.tag("SerialNumber", in: xml) ?? ""
+        d.imei = Self.tag("Imei", in: xml) ?? ""
+        d.imsi = Self.tag("Imsi", in: xml) ?? ""
+        d.hardwareVersion = Self.tag("HardwareVersion", in: xml) ?? ""
+        d.softwareVersion = Self.tag("SoftwareVersion", in: xml) ?? ""
+        d.wanIP = Self.tag("WanIPAddress", in: xml) ?? ""
+        d.macAddress = Self.tag("MacAddress1", in: xml) ?? ""
+        d.uptime = Self.tag("uptime", in: xml) ?? ""
+        if d.wanIP.isEmpty, let plmn = try? await get("/api/net/current-plmn") {
+            d.wanIP = Self.tag("WanIPAddress", in: plmn) ?? ""
+        }
+        return d
+    }
+    func traffic() async throws -> TrafficInfo {
+        let xml = try await get("/api/monitoring/traffic-statistics")
+        var t = TrafficInfo()
+        t.downloadRate = num("CurrentDownloadRate", in: xml) ?? 0
+        t.uploadRate = num("CurrentUploadRate", in: xml) ?? 0
+        t.totalDownload = num("TotalDownload", in: xml) ?? 0
+        t.totalUpload = num("TotalUpload", in: xml) ?? 0
+        t.connectTime = Int(num("CurrentConnectTime", in: xml) ?? 0)
+        return t
+    }
+    func neighborCells() async throws -> [CellInfo] {
+        var cells: [CellInfo] = []
+        if let xml = try? await get("/api/device/nbrcellinfo") {
+            for b in Self.blocks("cell", in: xml) + Self.blocks("Cell", in: xml) {
+                cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.tag("earfcn", in: b) ?? "",
+                                      band: Self.tag("band", in: b) ?? "", rsrp: num("rsrp", in: b),
+                                      rsrq: num("rsrq", in: b), sinr: num("sinr", in: b)))
+            }
+        }
+        if let xml = try? await get("/api/device/seccellinfo") {
+            for b in Self.blocks("cell", in: xml) + Self.blocks("Cell", in: xml) {
+                cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.tag("earfcn", in: b) ?? "",
+                                      band: Self.tag("band", in: b) ?? "", rsrp: num("rsrp", in: b),
+                                      rsrq: num("rsrq", in: b), sinr: num("sinr", in: b), isPrimary: false))
+            }
+        }
+        return cells
+    }
+    func connectedHosts() async throws -> [ConnectedHost] {
+        var hosts: [ConnectedHost] = []
+        if let xml = try? await get("/api/wlan/host-list") {
+            for b in Self.blocks("Host", in: xml) {
+                hosts.append(ConnectedHost(name: Self.tag("HostName", in: b) ?? "جهاز",
+                                           ip: Self.tag("IpAddress", in: b) ?? "",
+                                           mac: Self.tag("MacAddress", in: b) ?? "",
+                                           isActive: (Self.tag("Active", in: b) ?? "1") == "1"))
+            }
+        }
+        if hosts.isEmpty, let xml = try? await get("/api/lan/host-info") {
+            for b in Self.blocks("Host", in: xml) {
+                hosts.append(ConnectedHost(name: Self.tag("HostName", in: b) ?? "جهاز",
+                                           ip: Self.tag("IpAddress", in: b) ?? "",
+                                           mac: Self.tag("MacAddress", in: b) ?? ""))
+            }
+        }
+        return hosts
+    }
+
+    // MARK: - APN / IP / DNS
+    func apnProfiles() async throws -> [APNProfile] {
+        let xml = try await get("/api/dialup/profiles")
+        let defaultIndex = Self.tag("CurrentProfile", in: xml) ?? ""
+        return Self.blocks("Profile", in: xml).map { b in
+            let idx = Self.tag("Index", in: b) ?? UUID().uuidString
+            return APNProfile(id: idx, name: Self.tag("Name", in: b) ?? "APN",
+                              apn: Self.tag("ApnName", in: b) ?? "",
+                              username: Self.tag("Username", in: b) ?? "",
+                              isDefault: idx == defaultIndex || (Self.tag("IsDefault", in: b) ?? "") == "1")
+        }
+    }
+    func setDefaultAPN(index: String) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><SetDefault>\(index)</SetDefault></request>"
+        _ = try await post("/api/dialup/profiles", body)
+    }
+    func setMobileData(_ on: Bool) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><dataswitch>\(on ? 1 : 0)</dataswitch></request>"
+        _ = try await post("/api/dialup/mobile-dataswitch", body)
+    }
+    /// تغيير IP فعلياً: تبديل APN الافتراضي والرجوع، أو إطفاء/تشغيل البيانات، مع تحقق
+    func changeIP() async throws -> (old: String, new: String) {
+        let oldIP = (try? await deviceInfo())?.wanIP ?? ""
+        let profiles = (try? await apnProfiles()) ?? []
+        if profiles.count > 1, let current = profiles.first(where: { $0.isDefault }),
+           let other = profiles.first(where: { !$0.isDefault }) {
+            try await setDefaultAPN(index: other.id)
+            try await Task.sleep(nanoseconds: 8_000_000_000)
+            try await setDefaultAPN(index: current.id)
+        } else {
+            try await setMobileData(false)
+            try await Task.sleep(nanoseconds: 5_000_000_000)
+            try await setMobileData(true)
+        }
+        for _ in 0..<6 {
+            try await Task.sleep(nanoseconds: 4_000_000_000)
+            if let info = try? await deviceInfo(), !info.wanIP.isEmpty {
+                return (oldIP, info.wanIP)
+            }
+        }
+        return (oldIP, (try? await deviceInfo())?.wanIP ?? "")
+    }
+    func dnsSettings() async throws -> (primary: String, secondary: String) {
+        let xml = try await get("/api/dhcp/settings")
+        return (Self.tag("PrimaryDns", in: xml) ?? "", Self.tag("SecondaryDns", in: xml) ?? "")
+    }
+    func setDNS(primary: String, secondary: String) async throws {
+        let current = try await get("/api/dhcp/settings")
+        func keep(_ tag: String, _ fallback: String) -> String { Self.tag(tag, in: current) ?? fallback }
+        let body = """
+        <?xml version="1.0" encoding="UTF-8"?><request>\
+        <DhcpIPAddress>\(keep("DhcpIPAddress", "192.168.8.1"))</DhcpIPAddress>\
+        <DhcpLanNetmask>\(keep("DhcpLanNetmask", "255.255.255.0"))</DhcpLanNetmask>\
+        <DhcpStatus>\(keep("DhcpStatus", "1"))</DhcpStatus>\
+        <DhcpStartIPAddress>\(keep("DhcpStartIPAddress", "192.168.8.100"))</DhcpStartIPAddress>\
+        <DhcpEndIPAddress>\(keep("DhcpEndIPAddress", "192.168.8.200"))</DhcpEndIPAddress>\
+        <DhcpLeaseTime>\(keep("DhcpLeaseTime", "86400"))</DhcpLeaseTime>\
+        <DnsStatus>1</DnsStatus><PrimaryDns>\(primary)</PrimaryDns><SecondaryDns>\(secondary)</SecondaryDns></request>
+        """
+        _ = try await post("/api/dhcp/settings", body)
+    }
+
+    // MARK: - النطاقات والخلية والأوضاع
+    func setBands(lte: Set<BandOption>, nr: Set<BandOption>, mode: NetworkMode) async throws {
+        let lteMask = lte.isEmpty ? "7FFFFFFFFFFFFFFF" : Bands.mask(lte)
+        let nrMask = nr.isEmpty ? "3FFFFFFFFFFFFFFF" : Bands.mask(nr)
+        // الطريقة الحديثة أولاً (H155/H158) ثم الكلاسيكية
+        let modern = """
+        <?xml version="1.0" encoding="UTF-8"?><request><NetworkMode>\(mode.rawValue)</NetworkMode>\
+        <NetworkBand>3FFFFFFF</NetworkBand><LTEBand>\(lteMask)</LTEBand><NRBand>\(nrMask)</NRBand></request>
+        """
+        do { _ = try await post("/api/net/net-mode", modern) }
+        catch { _ = try await post("/api/net/net-mode", modern) }
+    }
+    func setNetworkMode(_ mode: NetworkMode) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><NetworkMode>\(mode.rawValue)</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>7FFFFFFFFFFFFFFF</LTEBand><NRBand>3FFFFFFFFFFFFFFF</NRBand></request>"
+        _ = try await post("/api/net/net-mode", body)
+    }
+    /// تنشيط الدمج: إعادة تطبيق النطاقات الحالية لإيقاظ الاتصال الخامل
+    func activateAggregation(lte: Set<BandOption>, nr: Set<BandOption>) async throws {
+        try await setBands(lte: lte, nr: nr, mode: .auto)
+    }
+    func lockCell(freq: String, band: String, cellId: String, isNR: Bool) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><mode>\(isNR ? 1 : 0)</mode><enable>3</enable><freq>\(freq)</freq><band>\(band)</band><cellid>\(cellId)</cellid></request>"
+        _ = try await post("/api/net/lock-freq", body)
+    }
+    func unlockCell() async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><mode>0</mode><enable>0</enable><freq></freq><band></band><cellid></cellid></request>"
+        _ = try await post("/api/net/lock-freq", body)
+    }
+
+    // MARK: - SMS والجهاز
+    func smsList() async throws -> [SMSMessage] {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><PageIndex>1</PageIndex><ReadCount>50</ReadCount><BoxType>1</BoxType><SortType>0</SortType><Ascending>0</Ascending><UnreadPreferred>0</UnreadPreferred></request>"
+        let xml = try await post("/api/sms/sms-list", body)
+        return Self.blocks("Message", in: xml).map { b in
+            SMSMessage(id: Self.tag("Index", in: b) ?? UUID().uuidString,
+                       phone: Self.tag("Phone", in: b) ?? "",
+                       content: Self.tag("Content", in: b) ?? "",
+                       date: Self.tag("Date", in: b) ?? "",
+                       isRead: (Self.tag("Smstat", in: b) ?? "1") == "1")
+        }
+    }
+    func sendSMS(phone: String, text: String) async throws {
+        let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Index>-1</Index><Phones><Phone>\(phone)</Phone></Phones><Sca></Sca><Content>\(escaped)</Content><Length>\(text.count)</Length><Reserved>1</Reserved><Date></Date></request>"
+        _ = try await post("/api/sms/send-sms", body)
+    }
+    func deleteSMS(index: String) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Index>\(index)</Index></request>"
+        _ = try await post("/api/sms/delete-sms", body)
+    }
+    func reboot() async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Control>1</Control></request>"
+        _ = try await post("/api/device/control", body)
+        isLoggedIn = false
+    }
+}
