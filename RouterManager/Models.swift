@@ -31,6 +31,7 @@ struct CellInfo: Identifiable, Equatable {
     var rsrp: Double?; var rsrq: Double?; var sinr: Double?; var rssi: Double?
     var bw: String = ""; var type: String = "4G"
     var isPrimary: Bool = false
+    var isSecondary: Bool = false
 }
 
 struct DeviceInfo: Equatable {
@@ -103,7 +104,7 @@ struct SpeedResult: Codable, Identifiable {
 }
 
 enum RouterError: LocalizedError {
-    case notConnected, badHost, http(Int), api(String), loginFailed, sessionExpired, timeout, invalidResponse, emptyPassword
+    case notConnected, badHost, http(Int), api(String), loginFailed, sessionExpired(String), timeout, invalidResponse, emptyPassword
     var errorDescription: String? {
         switch self {
         case .notConnected: return "غير متصل بالراوتر. تأكد أنك على واي فاي الراوتر نفسه."
@@ -119,7 +120,7 @@ enum RouterError: LocalizedError {
             }
         case .emptyPassword: return "أدخل كلمة مرور صفحة الراوتر أولاً ثم اضغط اتصال."
         case .loginFailed: return "فشل تسجيل الدخول. تحقق من اسم المستخدم وكلمة المرور، وانتبه لقفل المحاولات."
-        case .sessionExpired: return "انتهت الجلسة، أعد الاتصال."
+        case .sessionExpired(let c): return "انتهت الجلسة (\(c))، أعد الاتصال."
         case .timeout: return "انتهت مهلة الاتصال بالراوتر."
         case .invalidResponse: return "رد غير مفهوم من الراوتر."
         }

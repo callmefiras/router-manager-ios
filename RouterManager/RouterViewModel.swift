@@ -35,6 +35,8 @@ final class RouterViewModel: ObservableObject {
 
     let client = HuaweiClient()
     private var pollTask: Task<Void, Never>?
+    private var refreshing = false
+    private(set) var didAutoConnect = false
     private let defaults = UserDefaults.standard
 
     init() { load() }
@@ -107,7 +109,7 @@ final class RouterViewModel: ObservableObject {
     func password(for device: RouterDevice) -> String { Keychain.password(for: device.id) ?? "" }
 
     func connect(passwordOverride: String? = nil) async {
-        guard let device = selected else { return }
+        guard !busy, let device = selected else { return }
         let password = passwordOverride ?? Keychain.password(for: device.id) ?? ""
         busy = true; statusMessage = "جارٍ الاتصال بـ \(device.host)…"
         do {
@@ -119,6 +121,12 @@ final class RouterViewModel: ObservableObject {
             connected = false; statusMessage = error.localizedDescription
         }
         busy = false
+    }
+    func autoConnectOnce() async {
+        guard autoConnect, !didAutoConnect, !connected,
+              let device = selected, !password(for: device).isEmpty else { return }
+        didAutoConnect = true
+        await connect()
     }
     func disconnect() async {
         pollTask?.cancel(); pollTask = nil
@@ -137,28 +145,45 @@ final class RouterViewModel: ObservableObject {
         }
     }
     func refreshSignal() async {
-        if let s = try? await client.signal() {
+        guard !refreshing else { return }
+        refreshing = true
+        await refreshSignalInternal()
+        refreshing = false
+    }
+    private func refreshSignalInternal() async {
+        do {
+            let s = try await client.signal()
             signal = s
             if let v = s.nrRsrp ?? s.rsrp {
                 signalHistory.append(v)
                 if signalHistory.count > 120 { signalHistory.removeFirst(signalHistory.count - 120) }
             }
-        }
+        } catch RouterError.sessionExpired(let code) {
+            // لا نطارد جلسة ميتة كل ثانية حتى لا يُقفل الدخول
+            connected = false; pollTask?.cancel(); pollTask = nil
+            statusMessage = "انتهت الجلسة (\(code))، أعد الاتصال."
+            return
+        } catch { }
         if let t = try? await client.traffic() { traffic = t }
     }
     func refreshAll() async {
-        await refreshSignal()
-        if let i = try? await client.deviceInfo() { info = i }
-        if let c = try? await client.neighborCells() {
-            cells = c
-            for cell in c where !cellLog.contains(where: { $0.pci == cell.pci && $0.earfcn == cell.earfcn }) {
-                cellLog.insert(cell, at: 0)
+        guard !refreshing else { return }
+        refreshing = true
+        await refreshSignalInternal()
+        if connected {
+            if let i = try? await client.deviceInfo() { info = i }
+            if let c = try? await client.neighborCells() {
+                cells = c
+                for cell in c where !cellLog.contains(where: { $0.pci == cell.pci && $0.earfcn == cell.earfcn }) {
+                    cellLog.insert(cell, at: 0)
+                }
+                if cellLog.count > 100 { cellLog = Array(cellLog.prefix(100)) }
             }
-            if cellLog.count > 100 { cellLog = Array(cellLog.prefix(100)) }
+            if let h = try? await client.connectedHosts() { hosts = h }
+            if let p = try? await client.apnProfiles() { profiles = p }
+            if let m = try? await client.smsList() { messages = m }
         }
-        if let h = try? await client.connectedHosts() { hosts = h }
-        if let p = try? await client.apnProfiles() { profiles = p }
-        if let m = try? await client.smsList() { messages = m }
+        refreshing = false
     }
     func run(_ label: String, _ work: @escaping () async throws -> String) async {
         busy = true; statusMessage = label

@@ -9,6 +9,19 @@ actor HuaweiClient {
     private(set) var isLoggedIn = false
     private var username = "admin"
     private var password = ""
+    // التوكن يدوّر مع كل رد وهو أحادي الاستخدام؛ الطلبات المتوازية
+    // (استطلاع + تحديث + اتصال تلقائي) كانت تتنافس عليه فتنتهي الجلسة فوراً.
+    // لذلك كل طلب HTTP يمر بقفل FIFO واحد داخل الـ actor.
+    private var requestBusy = false
+    private var requestWaiters: [CheckedContinuation<Void, Never>] = []
+    private func acquireRequest() async {
+        if !requestBusy { requestBusy = true; return }
+        await withCheckedContinuation { requestWaiters.append($0) }
+    }
+    private func releaseRequest() {
+        if requestWaiters.isEmpty { requestBusy = false }
+        else { requestWaiters.removeFirst().resume() }
+    }
 
     private lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -21,12 +34,20 @@ actor HuaweiClient {
 
     // MARK: - HTTP الأساسي
     private func request(path: String, method: String = "GET", body: String? = nil) async throws -> String {
+        await acquireRequest()
+        do {
+            let result = try await requestLocked(path: path, method: method, body: body)
+            releaseRequest(); return result
+        } catch { releaseRequest(); throw error }
+    }
+    private func requestLocked(path: String, method: String = "GET", body: String? = nil) async throws -> String {
         guard !host.isEmpty, let url = URL(string: "http://\(host)\(path)") else { throw RouterError.badHost }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         req.setValue("http://\(host)/html/index.html", forHTTPHeaderField: "Referer")
+        req.setValue("http://\(host)", forHTTPHeaderField: "Origin")
         req.setValue("application/xml, text/xml, */*", forHTTPHeaderField: "Accept")
         if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "__RequestVerificationToken") }
         if !sessionCookie.isEmpty { req.setValue(sessionCookie, forHTTPHeaderField: "Cookie") }
@@ -47,7 +68,7 @@ actor HuaweiClient {
             let text = String(data: data, encoding: .utf8) ?? ""
             if let code = Self.tag("code", in: text), code != "0", text.contains("<error>") {
                 if ["100003", "125001", "125002", "125003"].contains(code) {
-                    isLoggedIn = false; throw RouterError.sessionExpired
+                    isLoggedIn = false; throw RouterError.sessionExpired(code)
                 }
                 throw RouterError.api(code)
             }
@@ -94,11 +115,30 @@ actor HuaweiClient {
         self.username = user.isEmpty ? "admin" : user
         self.password = password
         guard !password.isEmpty else { throw RouterError.emptyPassword }
+        do {
+            try await loginOnce()
+        } catch RouterError.sessionExpired(_) {
+            // جلسة/توكن قديم عالق من محاولة سابقة: محاولة واحدة نظيفة فقط
+            try await loginOnce()
+        }
+        // تحقق فعلي أن الجلسة حية قبل إعلان الاتصال؛ إن ماتت فوراً نعيد الدخول مرة
+        do {
+            _ = try await request(path: "/api/device/signal")
+        } catch RouterError.sessionExpired(_) {
+            try await loginOnce()
+            _ = try? await request(path: "/api/device/signal")
+        } catch {
+            // خطأ غير الجلسة لا ينفي نجاح الدخول نفسه
+        }
+        isLoggedIn = true
+    }
+
+    private func loginOnce() async throws {
         isLoggedIn = false; token = ""; sessionCookie = ""
         try await fetchSesTok()
         switch try await scramLogin() {
         case .success:
-            isLoggedIn = true; return
+            return
         case .unsupported:
             break // إصدار قديم لا يعرف challenge_login: جرّب الطريقة القديمة
         case .authFailed(let code):
@@ -107,7 +147,7 @@ actor HuaweiClient {
         }
         token = ""; sessionCookie = ""
         try await fetchSesTok()
-        if try await legacyLogin() { isLoggedIn = true; return }
+        if try await legacyLogin() { return }
         throw RouterError.loginFailed
     }
 
@@ -125,6 +165,8 @@ actor HuaweiClient {
         } catch RouterError.api(let code) where ["100002", "100003", "404"].contains(code) {
             return .unsupported
         } catch RouterError.http(404) {
+            return .unsupported
+        } catch RouterError.sessionExpired(_) {
             return .unsupported
         }
         guard let saltHex = Self.tag("salt", in: xml),
@@ -147,8 +189,8 @@ actor HuaweiClient {
             xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2)
         } catch RouterError.api(let code) {
             return .authFailed(code)
-        } catch RouterError.sessionExpired {
-            return .authFailed("125003")
+        } catch RouterError.sessionExpired(let code) {
+            return .authFailed(code)
         }
         if let serverSig = Self.tag("serversignature", in: xml2), !serverSig.isEmpty {
             let serverKey = Crypto.hmacSHA256(key: Data("Server Key".utf8), message: salted)
@@ -180,7 +222,7 @@ actor HuaweiClient {
     func get(_ path: String) async throws -> String {
         try await ensureSession()
         do { return try await request(path: path) }
-        catch RouterError.sessionExpired {
+        catch RouterError.sessionExpired(_) {
             try await connect(host: host, username: username, password: password)
             return try await request(path: path)
         }
@@ -189,7 +231,7 @@ actor HuaweiClient {
         try await ensureSession()
         // لا fetchSesTok هنا: ينشئ جلسة جديدة غير مسجّلة ويمسح تسجيل الدخول
         do { return try await request(path: path, method: "POST", body: body) }
-        catch RouterError.sessionExpired {
+        catch RouterError.sessionExpired(_) {
             try await connect(host: host, username: username, password: password)
             return try await request(path: path, method: "POST", body: body)
         }
@@ -245,16 +287,23 @@ actor HuaweiClient {
         var cells: [CellInfo] = []
         if let xml = try? await get("/api/device/nbrcellinfo") {
             for b in Self.blocks("cell", in: xml) + Self.blocks("Cell", in: xml) {
+                let band = Self.tag("band", in: b) ?? ""
                 cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.tag("earfcn", in: b) ?? "",
-                                      band: Self.tag("band", in: b) ?? "", rsrp: num("rsrp", in: b),
-                                      rsrq: num("rsrq", in: b), sinr: num("sinr", in: b)))
+                                      band: band, rsrp: num("rsrp", in: b),
+                                      rsrq: num("rsrq", in: b), sinr: num("sinr", in: b), rssi: num("rssi", in: b),
+                                      bw: Self.tag("bandwidth", in: b) ?? Self.tag("bw", in: b) ?? "",
+                                      type: band.uppercased().hasPrefix("N") ? "5G" : "4G"))
             }
         }
         if let xml = try? await get("/api/device/seccellinfo") {
             for b in Self.blocks("cell", in: xml) + Self.blocks("Cell", in: xml) {
+                let band = Self.tag("band", in: b) ?? ""
                 cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.tag("earfcn", in: b) ?? "",
-                                      band: Self.tag("band", in: b) ?? "", rsrp: num("rsrp", in: b),
-                                      rsrq: num("rsrq", in: b), sinr: num("sinr", in: b), isPrimary: false))
+                                      band: band, rsrp: num("rsrp", in: b),
+                                      rsrq: num("rsrq", in: b), sinr: num("sinr", in: b), rssi: num("rssi", in: b),
+                                      bw: Self.tag("bandwidth", in: b) ?? Self.tag("bw", in: b) ?? "",
+                                      type: band.uppercased().hasPrefix("N") ? "5G" : "4G",
+                                      isPrimary: false, isSecondary: true))
             }
         }
         return cells

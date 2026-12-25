@@ -33,7 +33,7 @@ struct ContentView: View {
     }
     private var floatingBar: some View {
         HStack(spacing: 6) {
-            tabButton(0, "الرئيسية", "house.fill", Theme.purple)
+            tabButton(0, "الرئيسية", "house.fill", Theme.cyan)
             tabButton(1, "الخلايا المجاورة", "dot.radiowaves.left.and.right", Theme.purple)
             tabButton(2, "الخدمات", "wrench.and.screwdriver.fill", Theme.orange)
             tabButton(3, "الإعدادات", "gearshape.fill", Theme.accent)
