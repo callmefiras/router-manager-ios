@@ -136,7 +136,7 @@ actor HuaweiClient {
     private func ensureSession() async throws {
         if !isLoggedIn { try await connect(host: host, username: username, password: password) }
     }
-    private func get(_ path: String) async throws -> String {
+    func get(_ path: String) async throws -> String {
         try await ensureSession()
         do { return try await request(path: path) }
         catch RouterError.sessionExpired {
@@ -144,7 +144,7 @@ actor HuaweiClient {
             return try await request(path: path)
         }
     }
-    private func post(_ path: String, _ body: String) async throws -> String {
+    func post(_ path: String, _ body: String) async throws -> String {
         try await ensureSession()
         try await fetchSesTok()
         do { return try await request(path: path, method: "POST", body: body) }
@@ -162,7 +162,13 @@ actor HuaweiClient {
         s.rsrp = num("rsrp", in: xml); s.rsrq = num("rsrq", in: xml)
         s.sinr = num("sinr", in: xml); s.rssi = num("rssi", in: xml)
         s.nrRsrp = num("nrrsrp", in: xml); s.nrRsrq = num("nrrsrq", in: xml); s.nrSinr = num("nrsinr", in: xml)
-        s.band = Self.tag("band", in: xml) ?? Self.tag("nrband", in: xml) ?? ""
+        s.band = Self.tag("band", in: xml) ?? ""
+        s.nrBand = Self.tag("nrband", in: xml) ?? ""
+        s.nrPci = Self.tag("nrpci", in: xml) ?? ""
+        s.nrEarfcn = Self.tag("nrarfcn", in: xml) ?? ""
+        s.nrRssi = num("nrrssi", in: xml)
+        s.lteBw = Self.tag("lbandwidth", in: xml) ?? Self.tag("bandwidth", in: xml) ?? ""
+        s.nrBw = Self.tag("nrbandwidth", in: xml) ?? ""
         s.pci = Self.tag("pci", in: xml) ?? ""; s.earfcn = Self.tag("earfcn", in: xml) ?? Self.tag("nrarfcn", in: xml) ?? ""
         s.cellId = Self.tag("cell_id", in: xml) ?? ""
         s.networkType = s.nrRsrp != nil ? "5G" : "4G"
@@ -349,5 +355,97 @@ actor HuaweiClient {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Control>1</Control></request>"
         _ = try await post("/api/device/control", body)
         isLoggedIn = false
+    }
+}
+
+// MARK: - ميزات متقدمة (كلها مفتوحة، بدون اشتراك)
+// ملاحظة: مسارات HiLink تختلف قليلاً بين الإصدارات؛ نجرب المسار المعروف
+// ونرجع خطأً واضحاً إن لم يدعمه إصدار الجهاز، بدون تخمين أوامر مدمرة.
+extension HuaweiClient {
+    static func esc(_ v: String) -> String {
+        v.replacingOccurrences(of: "&", with: "&amp;")
+         .replacingOccurrences(of: "<", with: "&lt;")
+         .replacingOccurrences(of: ">", with: "&gt;")
+    }
+    private func tryPaths(_ paths: [String], body: String) async throws {
+        var last: Error = RouterError.invalidResponse
+        for path in paths {
+            do { _ = try await post(path, body); return } catch { last = error }
+        }
+        throw last
+    }
+    /// حظر مواقع فعلياً عبر فلتر URL في الراوتر
+    func setBlockedSites(_ sites: [BlockedSite]) async throws {
+        let urls = sites.filter { $0.enabled }
+            .map { "<Url>\(Self.esc($0.domain))</Url>" }.joined()
+        let on = sites.contains { $0.enabled } ? 1 : 0
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><UrlFilterStatus>\(on)</UrlFilterStatus><UrlFilterPolicy>0</UrlFilterPolicy><Urls>\(urls)</Urls></request>"
+        try await tryPaths(["/api/security/url-filter"], body: body)
+    }
+    func blockedSites() async throws -> [BlockedSite] {
+        let xml = try await get("/api/security/url-filter")
+        return Self.blocks("Url", in: xml).map { BlockedSite(domain: $0) }
+    }
+    /// حظر جهاز بالـ MAC عبر فلتر MAC (قائمة حظر)
+    func setBlockedMACs(_ macs: [String]) async throws {
+        let list = macs.map { "<Mac>\(Self.esc($0))</Mac>" }.joined()
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><MacFilterStatus>\(macs.isEmpty ? 0 : 1)</MacFilterStatus><MacFilterPolicy>2</MacFilterPolicy><Macs>\(list)</Macs></request>"
+        try await tryPaths(["/api/security/mac-filter"], body: body)
+    }
+    /// تحكم أسري: تقييد جهاز بوقت، حسب دعم الإصدار
+    func setParentalRules(_ rules: [ParentalRule]) async throws {
+        let items = rules.map { r in
+            "<Rule><Mac>\(Self.esc(r.mac))</Mac><Name>\(Self.esc(r.name))</Name><StartTime>\(r.start)</StartTime><EndTime>\(r.end)</EndTime><Status>\(r.enabled ? 1 : 0)</Status></Rule>"
+        }.joined()
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><ParentalControlStatus>\(rules.contains { $0.enabled } ? 1 : 0)</ParentalControlStatus><Rules>\(items)</Rules></request>"
+        try await tryPaths(["/api/security/parental-control", "/api/security/parentalcontrol"], body: body)
+    }
+    func setUPnP(_ on: Bool) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><UpnpStatus>\(on ? 1 : 0)</UpnpStatus></request>"
+        try await tryPaths(["/api/security/upnp"], body: body)
+    }
+    func upnpStatus() async throws -> Bool {
+        let xml = try await get("/api/security/upnp")
+        return (Self.tag("UpnpStatus", in: xml) ?? "0") == "1"
+    }
+    func setDMZ(enabled: Bool, ip: String) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><DmzStatus>\(enabled ? 1 : 0)</DmzStatus><DmzIPAddress>\(Self.esc(ip))</DmzIPAddress></request>"
+        try await tryPaths(["/api/security/dmz"], body: body)
+    }
+    /// تحويل منافذ (Virtual Servers)
+    func setPortRules(_ rules: [PortRule]) async throws {
+        let items = rules.enumerated().map { i, r in
+            "<Server><Id>\(i + 1)</Id><VirtualServerStatus>\(r.enabled ? 1 : 0)</VirtualServerStatus><VirtualServerName>\(Self.esc(r.name))</VirtualServerName><VirtualServerWanPort>\(r.wanPort)</VirtualServerWanPort><VirtualServerLanPort>\(r.lanPort.isEmpty ? r.wanPort : r.lanPort)</VirtualServerLanPort><VirtualServerIPAddress>\(Self.esc(r.ip))</VirtualServerIPAddress><VirtualServerProtocol>\(r.proto)</VirtualServerProtocol></Server>"
+        }.joined()
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Servers>\(items)</Servers></request>"
+        try await tryPaths(["/api/security/virtual-servers", "/api/security/virtual-server"], body: body)
+    }
+    func portRules() async throws -> [PortRule] {
+        let xml = try await get("/api/security/virtual-servers")
+        return Self.blocks("Server", in: xml).map { b in
+            PortRule(id: Self.tag("Id", in: b) ?? UUID().uuidString,
+                     name: Self.tag("VirtualServerName", in: b) ?? "",
+                     wanPort: Self.tag("VirtualServerWanPort", in: b) ?? "",
+                     lanPort: Self.tag("VirtualServerLanPort", in: b) ?? "",
+                     ip: Self.tag("VirtualServerIPAddress", in: b) ?? "",
+                     proto: Self.tag("VirtualServerProtocol", in: b) ?? "TCP/UDP",
+                     enabled: (Self.tag("VirtualServerStatus", in: b) ?? "1") == "1")
+        }
+    }
+    /// GameTurbo / HiGame: مسارات تختلف بين الطرازات
+    func setGameTurbo(_ on: Bool) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><HiGameStatus>\(on ? 1 : 0)</HiGameStatus><GameMode>\(on ? 1 : 0)</GameMode></request>"
+        try await tryPaths(["/api/net/higame", "/api/device/higame", "/api/net/game-mode"], body: body)
+    }
+    /// إعادة تعيين الإعدادات (ليست إعادة ضبط مصنع كاملة إلا إن أكدها الجهاز)
+    func resetSettings() async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Control>1</Control></request>"
+        try await tryPaths(["/api/device/restore-defaults"], body: body)
+    }
+    /// تعديل ملف APN موجود (الاسم/نقطة الوصول) ثم تعيينه افتراضياً عند الطلب
+    func updateAPN(id: String, name: String, apn: String, makeDefault: Bool) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Profile><Index>\(id)</Index><Name>\(Self.esc(name))</Name><ApnName>\(Self.esc(apn))</ApnName><DialupNum>*99#</DialupNum><Username></Username><Password></Password><AuthMode>0</AuthMode><IpType>0</IpType></Profile></request>"
+        _ = try await post("/api/dialup/profiles", body)
+        if makeDefault { try await setDefaultAPN(index: id) }
     }
 }

@@ -11,7 +11,9 @@ struct RouterDevice: Codable, Identifiable, Hashable {
 
 struct SignalInfo: Equatable {
     var rsrp: Double?; var rsrq: Double?; var sinr: Double?; var rssi: Double?
-    var nrRsrp: Double?; var nrRsrq: Double?; var nrSinr: Double?
+    var nrRsrp: Double?; var nrRsrq: Double?; var nrSinr: Double?; var nrRssi: Double?
+    var nrBand: String = ""; var nrPci: String = ""; var nrEarfcn: String = ""
+    var lteBw: String = ""; var nrBw: String = ""
     var band: String = ""; var pci: String = ""; var earfcn: String = ""
     var cellId: String = ""; var networkType: String = ""
     var score: Int {
@@ -26,7 +28,8 @@ struct SignalInfo: Equatable {
 struct CellInfo: Identifiable, Equatable {
     var id = UUID()
     var pci: String = ""; var earfcn: String = ""; var band: String = ""
-    var rsrp: Double?; var rsrq: Double?; var sinr: Double?
+    var rsrp: Double?; var rsrq: Double?; var sinr: Double?; var rssi: Double?
+    var bw: String = ""; var type: String = "4G"
     var isPrimary: Bool = false
 }
 
@@ -113,4 +116,31 @@ enum RouterError: LocalizedError {
         case .invalidResponse: return "رد غير مفهوم من الراوتر."
         }
     }
+}
+
+// MARK: - الشكل النهائي: طرق العرض والإعدادات والميزات المتقدمة
+enum DisplayMode: Int, CaseIterable, Codable, Identifiable {
+    case gauges, coloredCards, primary, sideBySide, table
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .gauges: return "عدادات دائرية"
+        case .coloredCards: return "بطاقات ملونة"
+        case .primary: return "أساسي"
+        case .sideBySide: return "ترددان جنباً إلى جنب"
+        case .table: return "جدول"
+        }
+    }
+}
+struct PortRule: Codable, Identifiable, Equatable {
+    var id: String = UUID().uuidString
+    var name: String = ""; var wanPort: String = ""; var lanPort: String = ""
+    var ip: String = ""; var proto: String = "TCP/UDP"; var enabled: Bool = true
+}
+struct BlockedSite: Codable, Identifiable, Equatable {
+    var id = UUID(); var domain: String; var enabled: Bool = true
+}
+struct ParentalRule: Codable, Identifiable, Equatable {
+    var id = UUID(); var mac: String = ""; var name: String = ""
+    var start: String = "22:00"; var end: String = "07:00"; var enabled: Bool = true
 }

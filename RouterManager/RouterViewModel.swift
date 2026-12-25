@@ -12,6 +12,7 @@ final class RouterViewModel: ObservableObject {
     @Published var info = DeviceInfo()
     @Published var traffic = TrafficInfo()
     @Published var cells: [CellInfo] = []
+    @Published var cellLog: [CellInfo] = []
     @Published var hosts: [ConnectedHost] = []
     @Published var profiles: [APNProfile] = []
     @Published var messages: [SMSMessage] = []
@@ -19,6 +20,18 @@ final class RouterViewModel: ObservableObject {
     @Published var selectedNR: Set<BandOption> = []
     @Published var readings: [Reading] = []
     @Published var speedHistory: [SpeedResult] = []
+    @Published var signalHistory: [Double] = []
+    // إعدادات الشكل النهائي
+    @Published var displayMode: DisplayMode = .gauges
+    @Published var hiddenFields: [String: [String]] = [:] // لكل طريقة عرض
+    @Published var autoConnect = true
+    @Published var refreshSeconds = 1
+    @Published var language = "العربية"
+    @Published var themeName = "غامق"
+    @Published var blockedSites: [BlockedSite] = []
+    @Published var parentalRules: [ParentalRule] = []
+    @Published var portRules: [PortRule] = []
+    @Published var blockedMACs: [String] = []
 
     let client = HuaweiClient()
     private var pollTask: Task<Void, Never>?
@@ -26,26 +39,64 @@ final class RouterViewModel: ObservableObject {
 
     init() { load() }
 
+    func hidden(for mode: DisplayMode) -> Set<String> { Set(hiddenFields[String(mode.rawValue)] ?? []) }
+    func toggleHidden(_ field: String, mode: DisplayMode) {
+        var set = hidden(for: mode)
+        if set.contains(field) { set.remove(field) } else { set.insert(field) }
+        hiddenFields[String(mode.rawValue)] = Array(set); persist()
+    }
+
     func load() {
         if let data = defaults.data(forKey: "devices"),
            let decoded = try? JSONDecoder().decode([RouterDevice].self, from: data) { devices = decoded }
         if devices.isEmpty {
-            devices = [RouterDevice(name: "راوتري", host: "192.168.8.1", username: "admin", model: "Huawei H155-381")]
+            devices = [RouterDevice(name: "Huawei", host: "192.168.8.1", username: "admin", model: "Huawei")]
         }
         selected = devices.first
         if let data = defaults.data(forKey: "readings"),
            let decoded = try? JSONDecoder().decode([Reading].self, from: data) { readings = decoded }
         if let data = defaults.data(forKey: "speed"),
            let decoded = try? JSONDecoder().decode([SpeedResult].self, from: data) { speedHistory = decoded }
+        displayMode = DisplayMode(rawValue: defaults.integer(forKey: "displayMode")) ?? .gauges
+        if let data = defaults.data(forKey: "hiddenFields"),
+           let decoded = try? JSONDecoder().decode([String: [String]].self, from: data) { hiddenFields = decoded }
+        autoConnect = defaults.object(forKey: "autoConnect") as? Bool ?? true
+        refreshSeconds = max(1, defaults.integer(forKey: "refreshSeconds"))
+        if refreshSeconds == 0 { refreshSeconds = 1 }
+        language = defaults.string(forKey: "language") ?? "العربية"
+        themeName = defaults.string(forKey: "themeName") ?? "غامق"
+        if let data = defaults.data(forKey: "blockedSites"),
+           let v = try? JSONDecoder().decode([BlockedSite].self, from: data) { blockedSites = v }
+        if let data = defaults.data(forKey: "parentalRules"),
+           let v = try? JSONDecoder().decode([ParentalRule].self, from: data) { parentalRules = v }
+        if let data = defaults.data(forKey: "portRules"),
+           let v = try? JSONDecoder().decode([PortRule].self, from: data) { portRules = v }
+        blockedMACs = defaults.stringArray(forKey: "blockedMACs") ?? []
     }
     func persist() {
         if let data = try? JSONEncoder().encode(devices) { defaults.set(data, forKey: "devices") }
         if let data = try? JSONEncoder().encode(readings) { defaults.set(data, forKey: "readings") }
         if let data = try? JSONEncoder().encode(speedHistory) { defaults.set(data, forKey: "speed") }
+        defaults.set(displayMode.rawValue, forKey: "displayMode")
+        if let data = try? JSONEncoder().encode(hiddenFields) { defaults.set(data, forKey: "hiddenFields") }
+        defaults.set(autoConnect, forKey: "autoConnect")
+        defaults.set(refreshSeconds, forKey: "refreshSeconds")
+        defaults.set(language, forKey: "language")
+        defaults.set(themeName, forKey: "themeName")
+        if let data = try? JSONEncoder().encode(blockedSites) { defaults.set(data, forKey: "blockedSites") }
+        if let data = try? JSONEncoder().encode(parentalRules) { defaults.set(data, forKey: "parentalRules") }
+        if let data = try? JSONEncoder().encode(portRules) { defaults.set(data, forKey: "portRules") }
+        defaults.set(blockedMACs, forKey: "blockedMACs")
     }
     func addDevice(_ device: RouterDevice, password: String) {
         devices.append(device); selected = device
         Keychain.save(password: password, for: device.id); persist()
+    }
+    func updateDevice(_ device: RouterDevice, password: String) {
+        if let i = devices.firstIndex(where: { $0.id == device.id }) { devices[i] = device }
+        selected = device
+        if !password.isEmpty { Keychain.save(password: password, for: device.id) }
+        persist()
     }
     func removeDevice(_ device: RouterDevice) {
         devices.removeAll { $0.id == device.id }
@@ -53,6 +104,7 @@ final class RouterViewModel: ObservableObject {
         if selected?.id == device.id { selected = devices.first }
         persist()
     }
+    func password(for device: RouterDevice) -> String { Keychain.password(for: device.id) ?? "" }
 
     func connect(passwordOverride: String? = nil) async {
         guard let device = selected else { return }
@@ -77,20 +129,33 @@ final class RouterViewModel: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                let secs = max(1, self?.refreshSeconds ?? 1)
+                try? await Task.sleep(nanoseconds: UInt64(secs) * 1_000_000_000)
                 guard let self, self.connected else { return }
                 await self.refreshSignal()
             }
         }
     }
     func refreshSignal() async {
-        if let s = try? await client.signal() { signal = s }
+        if let s = try? await client.signal() {
+            signal = s
+            if let v = s.nrRsrp ?? s.rsrp {
+                signalHistory.append(v)
+                if signalHistory.count > 120 { signalHistory.removeFirst(signalHistory.count - 120) }
+            }
+        }
         if let t = try? await client.traffic() { traffic = t }
     }
     func refreshAll() async {
         await refreshSignal()
         if let i = try? await client.deviceInfo() { info = i }
-        if let c = try? await client.neighborCells() { cells = c }
+        if let c = try? await client.neighborCells() {
+            cells = c
+            for cell in c where !cellLog.contains(where: { $0.pci == cell.pci && $0.earfcn == cell.earfcn }) {
+                cellLog.insert(cell, at: 0)
+            }
+            if cellLog.count > 100 { cellLog = Array(cellLog.prefix(100)) }
+        }
         if let h = try? await client.connectedHosts() { hosts = h }
         if let p = try? await client.apnProfiles() { profiles = p }
         if let m = try? await client.smsList() { messages = m }
@@ -100,7 +165,7 @@ final class RouterViewModel: ObservableObject {
         do { statusMessage = try await work() }
         catch { statusMessage = error.localizedDescription }
         busy = false
-        await refreshAll()
+        if connected { await refreshAll() }
     }
     func saveReading(place: String) {
         readings.insert(Reading(place: place, rsrp: signal.rsrp, sinr: signal.sinr, score: signal.score), at: 0)
