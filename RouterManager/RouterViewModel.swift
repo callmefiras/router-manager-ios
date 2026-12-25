@@ -113,17 +113,15 @@ final class RouterViewModel: ObservableObject {
     func connect(passwordOverride: String? = nil) async {
         guard !busy, let device = selected else { return }
         let password = passwordOverride ?? Keychain.password(for: device.id) ?? ""
-        busy = true; statusMessage = "جارٍ الاتصال بـ \(device.host)…"
+        busy = true; connected = false; statusMessage = "جارٍ الاتصال بـ \(device.host)…"
         do {
             try await client.connect(host: device.host, username: device.username, password: password)
             if let passwordOverride { Keychain.save(password: passwordOverride, for: device.id) }
             connected = true; statusMessage = "متصل"
             await refreshAll(); startPolling()
-        } catch RouterError.sessionExpired(_) {
-            // اتصال دائم: نبقى في وضع الاتصال والاستطلاع يعيد الدخول صامتاً
-            connected = true; statusMessage = "جارٍ إعادة الاتصال بالراوتر تلقائياً…"
-            startPolling()
         } catch {
+            // لا نجاح وهمي: أي فشل (منه انتهاء/رفض الجلسة) يعني غير متصل، والخطأ برمزه يظهر
+            pollTask?.cancel(); pollTask = nil
             connected = false; statusMessage = error.localizedDescription
         }
         busy = false
@@ -164,9 +162,12 @@ final class RouterViewModel: ObservableObject {
                 signalHistory.append(v)
                 if signalHistory.count > 120 { signalHistory.removeFirst(signalHistory.count - 120) }
             }
-        } catch RouterError.sessionExpired(_) {
-            // العميل يعيد الدخول صامتاً بسقف محاولات؛ لا نفصل ولا نعرض انتهاء جلسة
-            statusMessage = "جارٍ إعادة الاتصال بالراوتر تلقائياً…"
+        } catch let e as RouterError {
+            // العميل حاول إعادة الدخول صامتاً وفشل؛ نعرض الخطأ برمزه ولا ندّعي الاتصال
+            if case .sessionExpired = e {
+                pollTask?.cancel(); pollTask = nil; connected = false
+            }
+            statusMessage = e.localizedDescription
             return
         } catch { }
         // لا طلب حركة مع كل استطلاع؛ الإشارة طلب واحد فقط
@@ -202,7 +203,10 @@ final class RouterViewModel: ObservableObject {
     func run(_ label: String, _ work: @escaping () async throws -> String) async {
         busy = true; statusMessage = label
         do { statusMessage = try await work() }
-        catch RouterError.sessionExpired(_) { statusMessage = "جارٍ إعادة الاتصال بالراوتر تلقائياً…" }
+        catch let e as RouterError {
+            if case .sessionExpired = e { pollTask?.cancel(); pollTask = nil; connected = false }
+            statusMessage = e.localizedDescription
+        }
         catch { statusMessage = error.localizedDescription }
         busy = false
         if connected { await refreshSignal() } // طلب واحد هادي بعد الخدمة

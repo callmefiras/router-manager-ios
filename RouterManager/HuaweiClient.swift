@@ -14,6 +14,7 @@ actor HuaweiClient {
     // لذلك كل طلب HTTP يمر بقفل FIFO واحد داخل الـ actor.
     private var loginInProgress = false
     private var loginWaiters: [CheckedContinuation<Void, Never>] = []
+    private var lastConnectError: RouterError?
     private var reloginTimes: [Date] = []
     private var requestBusy = false
     private var requestWaiters: [CheckedContinuation<Void, Never>] = []
@@ -116,8 +117,8 @@ actor HuaweiClient {
         if loginInProgress {
             await withCheckedContinuation { loginWaiters.append($0) }
             if isLoggedIn { return }
-            // فشل الدخول الأصلي: لا نكدّس محاولة ثانية من المنتظرين
-            throw RouterError.sessionExpired("125003")
+            // فشل الدخول الأصلي: نرجع نفس خطئه برمزه، لا نجاح وهمي ولا محاولة مكدّسة
+            throw lastConnectError ?? RouterError.loginFailed
         }
         loginInProgress = true
         defer {
@@ -125,7 +126,14 @@ actor HuaweiClient {
             let waiters = loginWaiters; loginWaiters = []
             waiters.forEach { $0.resume() }
         }
-        try await performConnect(host: host, username: username, password: password)
+        do {
+            try await performConnect(host: host, username: username, password: password)
+            lastConnectError = nil
+        } catch let e as RouterError {
+            isLoggedIn = false; lastConnectError = e; throw e
+        } catch {
+            isLoggedIn = false; lastConnectError = .notConnected; throw RouterError.notConnected
+        }
     }
 
     private func performConnect(host: String, username: String, password: String) async throws {
@@ -136,18 +144,25 @@ actor HuaweiClient {
         self.username = user.isEmpty ? "admin" : user
         self.password = password
         guard !password.isEmpty else { throw RouterError.emptyPassword }
-        do {
-            try await loginOnce()
-        } catch RouterError.sessionExpired(_) {
-            try await loginOnce()
-        }
-        do {
-            _ = try await request(path: "/api/device/signal")
-        } catch RouterError.sessionExpired(_) {
-            try await loginOnce()
-            _ = try? await request(path: "/api/device/signal")
-        } catch { }
+        // محاولة دخول واحدة فقط: التكرار السريع على H155 يُرفض وقد يقفل الحساب،
+        // وsignal قد يرد بدون دخول فلا يصلح إثباتاً. التحقق بطلب محمي حقيقي،
+        // وإن فشل يخرج خطؤه برمز الراوتر ولا يُعرض «متصل» أبداً.
+        isLoggedIn = false
+        try await loginOnce()
+        try await verifyLoggedIn()
         isLoggedIn = true
+    }
+
+    /// إثبات الدخول فعلياً: device/information محمي (يرد 100003 بلا جلسة)،
+    /// بخلاف signal الذي قد يرد بدون دخول. لا نجاح إلا ببيانات جهاز حقيقية.
+    private func verifyLoggedIn() async throws {
+        let xml = try await request(path: "/api/device/information")
+        let name = Self.tag("DeviceName", in: xml) ?? ""
+        let sw = Self.tag("SoftwareVersion", in: xml) ?? ""
+        guard !name.isEmpty || !sw.isEmpty else {
+            isLoggedIn = false
+            throw RouterError.api(Self.tag("code", in: xml) ?? "100003")
+        }
     }
 
     /// إعادة دخول صامتة عند 125003 مع سقف يمنع الحلقات وقفل المحاولات:
@@ -195,12 +210,13 @@ actor HuaweiClient {
         let xml: String
         do {
             xml = try await request(path: "/api/user/challenge_login", method: "POST", body: body)
-        } catch RouterError.api(let code) where ["100002", "100003", "404"].contains(code) {
+        } catch RouterError.api(let code) where ["100002", "404"].contains(code) {
             return .unsupported
         } catch RouterError.http(404) {
             return .unsupported
-        } catch RouterError.sessionExpired(_) {
-            return .unsupported
+        } catch RouterError.sessionExpired(let code) {
+            // 100003/125003 هنا رفض جلسة/توكن، لا غياب SCRAM؛ لا نكدّس دخولاً قديماً فوقه
+            return .authFailed(code)
         }
         guard let saltHex = Self.tag("salt", in: xml),
               let serverNonce = Self.tag("servernonce", in: xml),
@@ -216,7 +232,8 @@ actor HuaweiClient {
         let signature = Crypto.hmacSHA256(key: Data(authMessage.utf8), message: storedKey)
         let proof = Crypto.hex(Crypto.xor(clientKey, signature))
         // لا fetchSesTok هنا: جلسة جديدة تمسح حالة التحدي المرتبطة بالجلسة الحالية
-        let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce></request>"
+        // loginflag=2 جزء من طلب EzCtrl/الأصلي؛ غيابه كان يترك H155 بلا جلسة مدير
+        let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce><loginflag>2</loginflag></request>"
         let xml2: String
         do {
             xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2)
@@ -229,8 +246,11 @@ actor HuaweiClient {
             let serverKey = Crypto.hmacSHA256(key: Data("Server Key".utf8), message: salted)
             let expected = Crypto.hex(Crypto.hmacSHA256(key: Data(authMessage.utf8), message: serverKey))
             guard serverSig.lowercased() == expected else { return .authFailed("108006") }
+            return .success
         }
-        return .success
+        // بلا توقيع خادم لا نعلن نجاحاً إلا برد OK صريح؛ غيره فشل برمزه إن وجد
+        if xml2.contains("<response>OK</response>") { return .success }
+        return .authFailed(Self.tag("code", in: xml2) ?? "108006")
     }
 
     /// الطريقة القديمة password_type=4 بصيغتها المعروفة فقط، محاولة واحدة
