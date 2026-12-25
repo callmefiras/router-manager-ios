@@ -1,0 +1,50 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+		99D0CFA5BB84B9ACC95D26C4 /* RouterManagerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B468F0749F4609BD741A023; };
+		5B468F0749F4609BD741A023 /* RouterManagerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouterManagerApp.swift; sourceTree = "<group>"; };
+		805A6232D3EC900D44609D82 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74A5E9BA8482415525970AE5; };
+		74A5E9BA8482415525970AE5 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		762753C594AB22ACF0D45062 /* Crypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6817FB1003C27FC230B6527; };
+		B6817FB1003C27FC230B6527 /* Crypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Crypto.swift; sourceTree = "<group>"; };
+		91EC9D3DFAD3A9C683519866 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52746DE3876597F977899664; };
+		52746DE3876597F977899664 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
+		41F04EE2A0A37AAB1816E331 /* HuaweiClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAE0BE541D2E3DABF1CAAF34; };
+		CAE0BE541D2E3DABF1CAAF34 /* HuaweiClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuaweiClient.swift; sourceTree = "<group>"; };
+		1ABC97E5B10D1AC6A79A0CE7 /* NetTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C91CFE2B10EF3BCC8286FA5; };
+		3C91CFE2B10EF3BCC8286FA5 /* NetTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetTools.swift; sourceTree = "<group>"; };
+		F648B8DAEF0B36D205EE9B4D /* RouterViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 728C8424E666A8CDE5D56ACA; };
+		728C8424E666A8CDE5D56ACA /* RouterViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouterViewModel.swift; sourceTree = "<group>"; };
+		9661CEBCFA93A6799577837D /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D2CCD52555B39C89179102; };
+		A5D2CCD52555B39C89179102 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Components.swift; sourceTree = "<group>"; };
+		B045A0E52FF8DFB2D131EBE3 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E4D073B9F7C52A05BE17EC; };
+		58E4D073B9F7C52A05BE17EC /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/HomeView.swift; sourceTree = "<group>"; };
+		83BB569D2C8FB9AFBA544BD1 /* ServicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20C4BE8F5F0ABE7272BBFC2; };
+		C20C4BE8F5F0ABE7272BBFC2 /* ServicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/ServicesView.swift; sourceTree = "<group>"; };
+		4955D348989673D66070F8F1 /* ToolsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA250F3752341EBF2A10C116; };
+		CA250F3752341EBF2A10C116 /* ToolsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/ToolsViews.swift; sourceTree = "<group>"; };
+		6EEEE39B1AB4355FA617C29C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 926215B008EBBA578C8620F6; };
+		926215B008EBBA578C8620F6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BD69E47D82E914B1416E824A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D2A57DC1D883FD21FB995169 /* RouterManager.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RouterManager.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DB0F6F37EBEB6EA094891243 /* RouterManager */ = {isa = PBXGroup; children = (5B468F0749F4609BD741A023, 74A5E9BA8482415525970AE5, B6817FB1003C27FC230B6527, 52746DE3876597F977899664, CAE0BE541D2E3DABF1CAAF34, 3C91CFE2B10EF3BCC8286FA5, 728C8424E666A8CDE5D56ACA, A5D2CCD52555B39C89179102, 58E4D073B9F7C52A05BE17EC, C20C4BE8F5F0ABE7272BBFC2, CA250F3752341EBF2A10C116, 926215B008EBBA578C8620F6, BD69E47D82E914B1416E824A); path = RouterManager; sourceTree = "<group>"; };
+		86024CAD1E83101D97359D73 /* Products */ = {isa = PBXGroup; children = (D2A57DC1D883FD21FB995169); name = Products; sourceTree = "<group>"; };
+		2B731CEFC6751AAE0EC69B98 = {isa = PBXGroup; children = (DB0F6F37EBEB6EA094891243, 86024CAD1E83101D97359D73); sourceTree = "<group>"; };
+		F2AB5FB218DA8B84623F4557 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (99D0CFA5BB84B9ACC95D26C4, 805A6232D3EC900D44609D82, 762753C594AB22ACF0D45062, 91EC9D3DFAD3A9C683519866, 41F04EE2A0A37AAB1816E331, 1ABC97E5B10D1AC6A79A0CE7, F648B8DAEF0B36D205EE9B4D, 9661CEBCFA93A6799577837D, B045A0E52FF8DFB2D131EBE3, 83BB569D2C8FB9AFBA544BD1, 4955D348989673D66070F8F1); runOnlyForDeploymentPostprocessing = 0; };
+		55B558C7EF820E6E00E5993B /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (6EEEE39B1AB4355FA617C29C); runOnlyForDeploymentPostprocessing = 0; };
+		4F6F5CC3FCCF73F75AE9CCF4 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		42AEFBAE01D2DFD981F7DA7D /* RouterManager */ = {isa = PBXNativeTarget; buildConfigurationList = DD5B959833E219C36151D647; buildPhases = (F2AB5FB218DA8B84623F4557, 4F6F5CC3FCCF73F75AE9CCF4, 55B558C7EF820E6E00E5993B); buildRules = (); dependencies = (); name = RouterManager; productName = RouterManager; productReference = D2A57DC1D883FD21FB995169; productType = "com.apple.product-type.application"; };
+		4DC844ABCCFC0D132D087C1C /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1500; LastUpgradeCheck = 1500; TargetAttributes = {42AEFBAE01D2DFD981F7DA7D = {CreatedOnToolsVersion = 15.0; }; }; }; buildConfigurationList = 2CA666E9AB7FD185F98B8152; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, ar, Base); mainGroup = 2B731CEFC6751AAE0EC69B98; productRefGroup = 86024CAD1E83101D97359D73; projectDirPath = ""; projectRoot = ""; targets = (42AEFBAE01D2DFD981F7DA7D); };
+		81CC6BFCB362C140FBE39C16 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SWIFT_VERSION = 5.0; }; name = Debug; };
+		66114525389B738FC5BF3CF4 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = RouterManager/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.firas.routermanager; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; }; name = Debug; };
+		4BEF1AFCFF00F5380F0B62EF /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SWIFT_VERSION = 5.0; }; name = Release; };
+		7C8EAC3C466A48CFBD3171C1 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = RouterManager/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.firas.routermanager; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; }; name = Release; };
+		2CA666E9AB7FD185F98B8152 = {isa = XCConfigurationList; buildConfigurations = (81CC6BFCB362C140FBE39C16, 4BEF1AFCFF00F5380F0B62EF); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		DD5B959833E219C36151D647 = {isa = XCConfigurationList; buildConfigurations = (66114525389B738FC5BF3CF4, 7C8EAC3C466A48CFBD3171C1); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = 4DC844ABCCFC0D132D087C1C;
+}
