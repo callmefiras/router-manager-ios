@@ -5,6 +5,7 @@ enum Theme {
     static let card = Color(red: 0.043, green: 0.063, blue: 0.106)
     static let card2 = Color(red: 0.063, green: 0.086, blue: 0.141)
     static let accent = Color(red: 0.35, green: 0.75, blue: 1.0)
+    static let cyan = Color(red: 0.15, green: 0.85, blue: 0.90)
     static let purple = Color(red: 0.62, green: 0.45, blue: 1.0)
     static let green = Color(red: 0.25, green: 0.9, blue: 0.45)
     static let orange = Color(red: 1.0, green: 0.62, blue: 0.2)
@@ -13,10 +14,10 @@ enum Theme {
     static func metricColor(_ field: String, _ v: Double?) -> Color {
         guard let v else { return .gray }
         switch field {
-        case "rsrp": return v > -90 ? green : (v > -105 ? yellow : red)
-        case "sinr": return v > 15 ? green : (v > 5 ? yellow : orange)
-        case "rsrq": return v > -10 ? green : (v > -15 ? yellow : orange)
-        default: return v > -70 ? green : (v > -85 ? yellow : red)
+        case "rsrp": return v > -85 ? green : (v > -95 ? yellow : (v > -105 ? orange : red))
+        case "sinr": return v >= 15 ? green : (v >= 10 ? yellow : (v >= 0 ? orange : red))
+        case "rsrq": return v >= -10 ? green : (v >= -14 ? yellow : orange)
+        default: return v >= -65 ? green : (v >= -85 ? orange : red)
         }
     }
 }
@@ -40,17 +41,18 @@ struct GaugeView: View {
         let fraction = value.map { min(1, max(0, ($0 - minV) / (maxV - minV))) } ?? 0
         VStack(spacing: 4) {
             Text(title).font(.caption2).foregroundStyle(.gray)
+                .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             ZStack {
-                Circle().stroke(Color.white.opacity(0.12), lineWidth: 7)
+                Circle().stroke(Color.white.opacity(0.12), lineWidth: 8)
                 Circle().trim(from: 0, to: fraction)
-                    .stroke(color, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .stroke(color, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 VStack(spacing: 0) {
                     Text(value.map { String(format: "%.0f", $0) } ?? "—")
-                        .font(.system(size: 19, weight: .bold, design: .rounded)).foregroundStyle(color)
+                        .font(.system(size: 23, weight: .bold, design: .rounded)).foregroundStyle(color)
                     Text(unit).font(.caption2).foregroundStyle(.gray)
                 }
-            }.frame(width: 78, height: 78)
+            }.frame(width: 84, height: 84)
         }
     }
 }
@@ -127,6 +129,9 @@ struct SignalDisplayView: View {
     var hidden: Set<String> = []
     var editing: Bool = false
     var onToggle: (String) -> Void = { _ in }
+    var bothBands: Bool = false
+    var secondaryLTE: CellInfo? = nil
+    var secondaryNR: CellInfo? = nil
 
     private var is5G: Bool { signal.nrRsrp != nil || !signal.nrBand.isEmpty }
     private var mainBand: String { is5G ? (signal.nrBand.isEmpty ? "N78" : signal.nrBand) : (signal.band.isEmpty ? "B3" : signal.band) }
@@ -153,8 +158,8 @@ struct SignalDisplayView: View {
         Hideable(field: field, hidden: hidden, editing: editing, onTap: onToggle) {
             VStack(spacing: 2) {
                 Text(label).font(.caption2).foregroundStyle(.gray)
-                Text(value.isEmpty ? "—" : value).font(.subheadline.bold()).foregroundStyle(color)
-            }.frame(maxWidth: .infinity).padding(.vertical, 8)
+                Text(value.isEmpty ? "—" : value).font(.system(size: 17, weight: .bold)).foregroundStyle(color)
+            }.frame(maxWidth: .infinity, minHeight: 52).padding(.vertical, 6)
                 .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.5)))
         }
@@ -165,7 +170,7 @@ struct SignalDisplayView: View {
             chip("band", "التردد", mainBand, is5G ? Theme.purple : Theme.green)
             chip("cell", "الخلية", mainCell, .white)
             chip("channel", "القناة", mainChannel, .white)
-            chip("bw", "عرض الموجة", mainBw.isEmpty ? "—" : "\(mainBw) MHz", Theme.accent)
+            chip("bw", "عرض الموجة", mainBw.isEmpty ? "—" : "\(mainBw)MHz", Theme.accent)
         }
     }
     private func metricTile(_ field: String, _ label: String, _ v: Double?) -> some View {
@@ -202,24 +207,89 @@ struct SignalDisplayView: View {
                 .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 14))
         }
     }
-    private var gauges: some View {
-        VStack(spacing: 12) {
-            headerChips
+    private func bandCard(isNR: Bool) -> some View {
+        let type = isNR ? "5G" : "4G"
+        let band = isNR ? signal.nrBand : signal.band
+        let bw = isNR ? signal.nrBw : signal.lteBw
+        let cell = isNR ? signal.nrPci : signal.pci
+        let channel = isNR ? signal.nrEarfcn : signal.earfcn
+        let r1 = isNR ? signal.nrRsrp : signal.rsrp
+        let r2 = isNR ? signal.nrSinr : signal.sinr
+        let r3 = isNR ? signal.nrRsrq : signal.rsrq
+        let r4 = isNR ? (signal.nrRssi ?? signal.rssi) : signal.rssi
+        let sec = isNR ? secondaryNR : secondaryLTE
+        let tint = isNR ? Theme.purple : Theme.green
+        return VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                chip("type", "النوع", type, tint)
+                chip("band", "التردد", band, tint)
+                chip("cell", "الخلية", cell, .white)
+                chip("channel", "القناة", channel, .white)
+                chip("bw", "عرض الموجة", bw.isEmpty ? "—" : "\(bw)MHz", Theme.accent)
+            }
+            Divider().overlay(Color.white.opacity(0.15))
             HStack(spacing: 6) {
                 Hideable(field: "rsrp", hidden: hidden, editing: editing, onTap: onToggle) {
-                    GaugeView(title: "Rsrp قوة الإشارة", value: rsrp, unit: "dBm", minV: -120, maxV: -70, color: Theme.metricColor("rsrp", rsrp))
+                    GaugeView(title: "Rsrp\nقوة الإشارة", value: r1, unit: "dBm", minV: -120, maxV: -70, color: Theme.metricColor("rsrp", r1))
                 }
                 Hideable(field: "sinr", hidden: hidden, editing: editing, onTap: onToggle) {
-                    GaugeView(title: "Sinr التشويش", value: sinr, unit: "dB", minV: -5, maxV: 30, color: Theme.metricColor("sinr", sinr))
+                    GaugeView(title: "Sinr\nالتشويش", value: r2, unit: "dB", minV: -10, maxV: 25, color: Theme.metricColor("sinr", r2))
                 }
                 Hideable(field: "rsrq", hidden: hidden, editing: editing, onTap: onToggle) {
-                    GaugeView(title: "Rsrq الجودة", value: rsrq, unit: "dB", minV: -20, maxV: -3, color: Theme.metricColor("rsrq", rsrq))
+                    GaugeView(title: "Rsrq\nالجودة", value: r3, unit: "dB", minV: -22, maxV: -5, color: Theme.metricColor("rsrq", r3))
                 }
                 Hideable(field: "rssi", hidden: hidden, editing: editing, onTap: onToggle) {
-                    GaugeView(title: "Rssi الاستقبال", value: rssi, unit: "dBm", minV: -100, maxV: -50, color: Theme.metricColor("rssi", rssi))
+                    GaugeView(title: "Rssi\nالاستقبال", value: r4, unit: "dBm", minV: -100, maxV: -40, color: Theme.metricColor("rssi", r4))
                 }
             }
-            secondaryRow
+            Hideable(field: "secondary", hidden: hidden, editing: editing, onTap: onToggle) {
+                HStack {
+                    Text(sec?.band.isEmpty == false ? sec!.band : "—")
+                        .foregroundStyle(tint).bold()
+                    Spacer()
+                    Text(sec?.pci.isEmpty == false ? sec!.pci : "—").foregroundStyle(.white)
+                    Spacer()
+                    Text(sec?.earfcn.isEmpty == false ? sec!.earfcn : "—").foregroundStyle(.white)
+                    Spacer()
+                    Text("ثانوي").font(.caption.bold()).foregroundStyle(.gray)
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .overlay(Capsule().stroke(Color.gray.opacity(0.5)))
+                }.font(.subheadline).padding(.horizontal, 14).frame(minHeight: 46)
+                    .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08)))
+            }
+        }.padding(12)
+            .background(Theme.card2.opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(tint.opacity(0.55), lineWidth: 1.2))
+    }
+    private var gauges: some View {
+        Group {
+            if bothBands {
+                VStack(spacing: 12) {
+                    bandCard(isNR: false)
+                    bandCard(isNR: true)
+                }
+            } else {
+                VStack(spacing: 12) {
+                    headerChips
+                    HStack(spacing: 6) {
+                        Hideable(field: "rsrp", hidden: hidden, editing: editing, onTap: onToggle) {
+                            GaugeView(title: "Rsrp\nقوة الإشارة", value: rsrp, unit: "dBm", minV: -120, maxV: -70, color: Theme.metricColor("rsrp", rsrp))
+                        }
+                        Hideable(field: "sinr", hidden: hidden, editing: editing, onTap: onToggle) {
+                            GaugeView(title: "Sinr\nالتشويش", value: sinr, unit: "dB", minV: -10, maxV: 25, color: Theme.metricColor("sinr", sinr))
+                        }
+                        Hideable(field: "rsrq", hidden: hidden, editing: editing, onTap: onToggle) {
+                            GaugeView(title: "Rsrq\nالجودة", value: rsrq, unit: "dB", minV: -22, maxV: -5, color: Theme.metricColor("rsrq", rsrq))
+                        }
+                        Hideable(field: "rssi", hidden: hidden, editing: editing, onTap: onToggle) {
+                            GaugeView(title: "Rssi\nالاستقبال", value: rssi, unit: "dBm", minV: -100, maxV: -40, color: Theme.metricColor("rssi", rssi))
+                        }
+                    }
+                    secondaryRow
+                }
+            }
         }
     }
     private var colored: some View {
@@ -232,7 +302,7 @@ struct SignalDisplayView: View {
                 chip("type", "النوع", mainType, Theme.purple)
                 Spacer()
                 chip("band", "التردد", mainBand, Theme.purple)
-                chip("bw", "عرض الموجة", mainBw.isEmpty ? "—" : "\(mainBw) MHz", Theme.accent)
+                chip("bw", "عرض الموجة", mainBw.isEmpty ? "—" : "\(mainBw)MHz", Theme.accent)
             }
             HStack(spacing: 8) {
                 chip("cell", "الخلية", mainCell, .white)

@@ -468,9 +468,8 @@ struct SettingsView: View {
                             Text(mode.title).font(.subheadline.bold()).foregroundStyle(.white)
                         }
                         SignalDisplayView(signal: previewSignal, mode: mode,
-                                          hidden: vm.hidden(for: mode), editing: true) { field in
-                            vm.toggleHidden(field, mode: mode)
-                        }
+                                          hidden: vm.hidden(for: mode), editing: true,
+                                          onToggle: { field in vm.toggleHidden(field, mode: mode) })
                     }
                 }
             }

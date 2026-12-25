@@ -10,137 +10,180 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
-                    deviceBar
-                    quickTiles
+                VStack(spacing: 12) {
+                    topCard
                     activeBands
-                    trafficCard
-                }.padding()
+                }.padding(.horizontal, 12).padding(.vertical, 10)
             }
             .background(Theme.bg)
             .navigationBarHidden(true)
             .sheet(isPresented: $showAddDevice) { AddDeviceView() }
             .fullScreenCover(isPresented: $showAntenna) { AntennaView() }
             .overlay { if processing { ProcessingOverlay() } }
-            .task {
-                if vm.autoConnect && !vm.connected && !(vm.selected.map { vm.password(for: $0) } ?? "").isEmpty {
-                    await vm.connect()
-                }
-            }
+            .task { await vm.autoConnectOnce() }
         }
     }
 
-    private var deviceBar: some View {
+    // الشريط العلوي والأزرار السريعة في بطاقة واحدة مثل الأصلي
+    private var topCard: some View {
         Card {
-            HStack(spacing: 12) {
-                Image(systemName: "wifi.router.fill").font(.title2).foregroundStyle(Theme.orange)
-                    .frame(width: 52, height: 52).background(Theme.orange.opacity(0.15))
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(vm.selected?.name ?? "Huawei").font(.headline).foregroundStyle(.white)
-                    Text("IP: \(vm.selected?.host ?? "192.168.8.1")").font(.caption).foregroundStyle(.gray)
-                    Text(vm.statusMessage.isEmpty ? (vm.connected ? "متصل" : "غير متصل") : vm.statusMessage)
-                        .font(.caption).foregroundStyle(vm.connected ? Theme.green : Theme.orange).lineLimit(2)
-                }
-                Spacer()
-                Button { showAddDevice = true } label: {
-                    Image(systemName: "camera.fill").foregroundStyle(.white)
-                        .frame(width: 40, height: 40).background(Theme.card2)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                }
-                Button {
-                    if vm.connected { Task { await vm.disconnect() } }
-                    else { Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) } }
-                } label: {
-                    Image(systemName: "power").font(.headline).foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(vm.connected ? Theme.red : Theme.green)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                }.disabled(vm.busy)
-            }
-            if !vm.connected {
+            VStack(spacing: 12) {
                 HStack(spacing: 10) {
-                    SecureField("كلمة مرور صفحة الراوتر", text: $password)
-                        .textContentType(.password).autocorrectionDisabled()
-                        .padding(.horizontal, 12).padding(.vertical, 11)
-                        .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
-                        .foregroundStyle(.white)
-                    Button(vm.busy ? "جارٍ…" : "اتصال") {
-                        Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) }
-                    }.font(.headline).foregroundStyle(.white)
-                        .padding(.horizontal, 18).padding(.vertical, 11)
-                        .background(Theme.green).clipShape(RoundedRectangle(cornerRadius: 12))
-                        .disabled(vm.busy)
-                }.padding(.top, 10)
+                    Image(systemName: "wifi.router.fill")
+                        .font(.system(size: 20)).foregroundStyle(.gray)
+                    TextField("admin", text: .constant(vm.selected?.username ?? "admin"))
+                        .font(.subheadline).foregroundStyle(.gray)
+                        .multilineTextAlignment(.trailing)
+                        .padding(.horizontal, 14).frame(height: 52)
+                        .background(Theme.card2)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10)))
+                        .disabled(true)
+                    Button {
+                        if vm.connected { Task { await vm.disconnect() } }
+                        else { Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) } }
+                    } label: {
+                        Image(systemName: vm.connected ? "burst.fill" : "power")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(vm.connected ? Theme.red : Theme.green)
+                            .frame(width: 52, height: 52)
+                            .background((vm.connected ? Theme.red : Theme.green).opacity(0.16))
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14)
+                                .stroke((vm.connected ? Theme.red : Theme.green).opacity(0.45)))
+                    }.disabled(vm.busy)
+                    Button { showAddDevice = true } label: {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 20)).foregroundStyle(Theme.cyan)
+                            .frame(width: 52, height: 52)
+                            .background(Theme.cyan.opacity(0.13))
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.cyan.opacity(0.40)))
+                    }
+                }
+                if !vm.connected {
+                    HStack(spacing: 10) {
+                        SecureField("كلمة مرور صفحة الراوتر", text: $password)
+                            .textContentType(.password).autocorrectionDisabled()
+                            .font(.subheadline).foregroundStyle(.white)
+                            .padding(.horizontal, 14).frame(height: 46)
+                            .background(Theme.card2)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10)))
+                        Button(vm.busy ? "جارٍ…" : "اتصال") {
+                            Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) }
+                        }.font(.subheadline.bold()).foregroundStyle(.white)
+                            .padding(.horizontal, 20).frame(height: 46)
+                            .background(Theme.green)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .disabled(vm.busy)
+                    }
+                    if !vm.statusMessage.isEmpty {
+                        Text(vm.statusMessage).font(.caption).foregroundStyle(Theme.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                Divider().overlay(Color.white.opacity(0.15))
+                HStack(spacing: 10) {
+                    NavigationLink { DeviceInfoView() } label: {
+                        quickButton(icon: "info.circle.fill", title: "معلومات الجهاز",
+                                    top: vm.info.deviceName.isEmpty ? (vm.selected?.model ?? "") : vm.info.deviceName,
+                                    color: .gray)
+                    }
+                    NavigationLink { SpeedView() } label: {
+                        quickButton(icon: "gauge.with.needle", title: "قياس السرعة", top: "", color: .gray)
+                    }
+                    Button {
+                        processing = true
+                        Task {
+                            try? await Task.sleep(nanoseconds: 900_000_000)
+                            processing = false; showAntenna = true
+                        }
+                    } label: {
+                        quickButton(icon: "waveform.path.ecg", title: "وضع توجيه الأنتنينا", top: "",
+                                    color: Theme.cyan, highlighted: true)
+                    }
+                }.buttonStyle(.plain)
+                HStack(spacing: 10) {
+                    NavigationLink { BandsView() } label: {
+                        quickButton(icon: "slider.horizontal.3", title: "إدارة الترددات", top: "", color: .gray)
+                    }
+                    NavigationLink { NetworkModeView() } label: {
+                        quickButton(icon: nil, title: "وضع الشبكة", top: "5G ⇄ 4G", color: .gray)
+                    }
+                }.buttonStyle(.plain)
             }
         }
     }
 
-    private var quickTiles: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-            NavigationLink { DeviceInfoView() } label: {
-                ServiceTile(icon: "info.circle.fill", title: "معلومات الجهاز", color: Theme.accent)
+    private func quickButton(icon: String?, title: String, top: String, color: Color,
+                             highlighted: Bool = false) -> some View {
+        VStack(spacing: 5) {
+            if let icon {
+                HStack(spacing: 5) {
+                    if !top.isEmpty {
+                        Text(top).font(.system(size: 10)).foregroundStyle(.gray).lineLimit(1)
+                    }
+                    Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(highlighted ? Theme.cyan : Color.gray)
+                }.frame(height: 20)
+            } else {
+                Text(top).font(.system(size: 13, weight: .semibold)).foregroundStyle(.gray)
+                    .frame(height: 20)
             }
-            NavigationLink { SpeedView() } label: {
-                ServiceTile(icon: "speedometer", title: "قياس السرعة", color: Theme.green)
-            }
-            Button {
-                processing = true
-                Task {
-                    try? await Task.sleep(nanoseconds: 900_000_000)
-                    processing = false; showAntenna = true
-                }
-            } label: {
-                ServiceTile(icon: "antenna.radiowaves.left.and.right", title: "وضع توجيه الأنتنينا", color: Theme.orange)
-            }
-            NavigationLink { BandsView() } label: {
-                ServiceTile(icon: "slider.horizontal.3", title: "إدارة الترددات", color: Theme.purple)
-            }
-            NavigationLink { NetworkModeView() } label: {
-                ServiceTile(icon: "network", title: "وضع الشبكة", color: Theme.accent)
-            }
-        }.buttonStyle(.plain)
+            Text(title).font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(highlighted ? Theme.cyan : .white).lineLimit(1)
+        }.frame(maxWidth: .infinity).frame(height: 62)
+            .background(highlighted ? Theme.cyan.opacity(0.10) : Theme.card2)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .stroke(highlighted ? Theme.cyan.opacity(0.55) : Color.white.opacity(0.09)))
     }
 
     private var activeBands: some View {
-        Card(border: Theme.purple.opacity(0.45)) {
+        Card {
             VStack(spacing: 12) {
-                HStack {
+                HStack(spacing: 8) {
+                    Image(systemName: "scope").font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(Theme.purple)
+                        .frame(width: 42, height: 42)
+                        .background(Theme.purple.opacity(0.16))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     Text("الترددات النشطة").font(.headline).foregroundStyle(.white)
                     Spacer()
-                    Text(vm.signal.nrRsrp != nil ? "5G+" : "4G+")
-                        .font(.caption.bold()).foregroundStyle(Theme.green)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Theme.green.opacity(0.15)).clipShape(Capsule())
+                    bandBadge("4G+", Theme.green)
+                    bandBadge("5G+", Theme.purple)
                     Button("تنشيط الدمج") {
                         Task { await vm.run("جارٍ تنشيط الدمج…") {
                             try await vm.client.activateAggregation(lte: vm.selectedLTE, nr: vm.selectedNR)
                             return "أُعيد تطبيق الترددات لتنشيط الدمج"
                         } }
-                    }.font(.caption.bold()).buttonStyle(.bordered).disabled(!vm.connected || vm.busy)
+                    }.font(.caption.bold()).foregroundStyle(Theme.cyan)
+                        .padding(.horizontal, 12).frame(height: 38)
+                        .background(Theme.cyan.opacity(0.10))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.cyan.opacity(0.55)))
+                        .disabled(!vm.connected || vm.busy)
                 }
+                Divider().overlay(Color.white.opacity(0.15))
                 SignalDisplayView(signal: vm.signal, mode: vm.displayMode,
-                                  hidden: vm.hidden(for: vm.displayMode))
-                if !vm.connected {
-                    Text("اتصل بالمودم لقراءة الإشارة الحية.").font(.caption).foregroundStyle(.gray)
-                }
+                                  hidden: vm.hidden(for: vm.displayMode),
+                                  bothBands: vm.displayMode == .gauges,
+                                  secondaryLTE: vm.cells.first { $0.isSecondary && $0.type == "4G" },
+                                  secondaryNR: vm.cells.first { $0.isSecondary && $0.type == "5G" })
             }
         }
     }
 
-    private var trafficCard: some View {
-        Card {
-            VStack(spacing: 10) {
-                SectionTitle(ar: "الاستهلاك والسرعة الحالية", en: "TRAFFIC")
-                RowItem(title: "تنزيل الآن", value: formatRate(vm.traffic.downloadRate))
-                RowItem(title: "رفع الآن", value: formatRate(vm.traffic.uploadRate))
-                RowItem(title: "إجمالي التنزيل", value: formatBytes(vm.traffic.totalDownload))
-                RowItem(title: "إجمالي الرفع", value: formatBytes(vm.traffic.totalUpload))
-            }
-        }
+    private func bandBadge(_ title: String, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Text(title).font(.caption.bold()).foregroundStyle(color)
+            Circle().fill(color).frame(width: 6, height: 6)
+        }.padding(.horizontal, 10).frame(height: 38)
+            .background(color.opacity(0.13))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.5)))
     }
-
-
 }
 
 struct DeviceInfoView: View {
