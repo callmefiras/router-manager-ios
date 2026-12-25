@@ -116,9 +116,12 @@ final class RouterViewModel: ObservableObject {
         busy = true; connected = false; statusMessage = "جارٍ الاتصال بـ \(device.host)…"
         do {
             try await client.connect(host: device.host, username: device.username, password: password)
+            // قراءة إشارة واحدة فقط بعد الدخول: لا سيل طلبات يقطع الجلسة،
+            // ولا «متصل» وهمي إن فشلت القراءة (يخرج خطؤها برمزه).
+            signal = try await client.signal()
             if let passwordOverride { Keychain.save(password: passwordOverride, for: device.id) }
             connected = true; statusMessage = "متصل"
-            await refreshAll(); startPolling()
+            startPolling()
         } catch {
             // لا نجاح وهمي: أي فشل (منه انتهاء/رفض الجلسة) يعني غير متصل، والخطأ برمزه يظهر
             pollTask?.cancel(); pollTask = nil
@@ -141,7 +144,7 @@ final class RouterViewModel: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                let secs = max(3, self?.refreshSeconds ?? 3) // هادي: لا طلبات زايدة تقطع الجلسة
+                let secs = max(10, self?.refreshSeconds ?? 10) // هادي: طلب إشارة واحد كل 10 ثوانٍ كحد أدنى، لا إشارات تقطع الجلسة
                 try? await Task.sleep(nanoseconds: UInt64(secs) * 1_000_000_000)
                 guard let self, self.connected else { return }
                 await self.refreshSignal()
@@ -172,15 +175,17 @@ final class RouterViewModel: ObservableObject {
         } catch { }
         // لا طلب حركة مع كل استطلاع؛ الإشارة طلب واحد فقط
     }
+    /// تحديث الرئيسية: طلب إشارة واحد فقط، لا دفعة طلبات بعد الدخول تقطع الجلسة
     func refreshAll() async {
-        guard !refreshing else { return }
+        guard connected else { return }
+        await refreshSignal()
+    }
+    /// معلومات الجهاز وDNS تُقرأ عند فتح شاشتيهما فقط، لا مع كل تحديث
+    func refreshInfo() async {
+        guard connected, !refreshing, !busy else { return }
         refreshing = true
-        await refreshSignalInternal()
-        if connected {
-            if let i = try? await client.deviceInfo() { info = i }
-            if let d = try? await client.dnsSettings() { dnsPrimary = d.primary; dnsSecondary = d.secondary }
-            await refreshCellsInternal()
-        }
+        if let i = try? await client.deviceInfo() { info = i }
+        if let d = try? await client.dnsSettings() { dnsPrimary = d.primary; dnsSecondary = d.secondary }
         refreshing = false
     }
     private func refreshCellsInternal() async {

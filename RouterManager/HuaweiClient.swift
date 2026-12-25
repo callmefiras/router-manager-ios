@@ -144,33 +144,20 @@ actor HuaweiClient {
         self.username = user.isEmpty ? "admin" : user
         self.password = password
         guard !password.isEmpty else { throw RouterError.emptyPassword }
-        // محاولة دخول واحدة فقط: التكرار السريع على H155 يُرفض وقد يقفل الحساب،
-        // وsignal قد يرد بدون دخول فلا يصلح إثباتاً. التحقق بطلب محمي حقيقي،
-        // وإن فشل يخرج خطؤه برمز الراوتر ولا يُعرض «متصل» أبداً.
+        // محاولة دخول واحدة فقط كما في النسخة الشغالة، وبدون طلب تحقق إضافي
+        // بعدها يزعج الجلسة. إثبات الدخول توقيع الخادم في SCRAM، وVM لا يعرض
+        // «متصل» إلا بعد قراءة إشارة فعلية واحدة؛ إن فشلت يظهر الخطأ برمزه.
         isLoggedIn = false
         try await loginOnce()
-        try await verifyLoggedIn()
         isLoggedIn = true
     }
 
-    /// إثبات الدخول فعلياً: device/information محمي (يرد 100003 بلا جلسة)،
-    /// بخلاف signal الذي قد يرد بدون دخول. لا نجاح إلا ببيانات جهاز حقيقية.
-    private func verifyLoggedIn() async throws {
-        let xml = try await request(path: "/api/device/information")
-        let name = Self.tag("DeviceName", in: xml) ?? ""
-        let sw = Self.tag("SoftwareVersion", in: xml) ?? ""
-        guard !name.isEmpty || !sw.isEmpty else {
-            isLoggedIn = false
-            throw RouterError.api(Self.tag("code", in: xml) ?? "100003")
-        }
-    }
-
-    /// إعادة دخول صامتة عند 125003 مع سقف يمنع الحلقات وقفل المحاولات:
-    /// 3 مرات كحد أقصى في دقيقتين، وبتراجع متدرج بينها.
+    /// إعادة دخول صامتة عند 125003 مرة واحدة فقط في دقيقتين:
+    /// تكرار الدخول نفسه كان يرسل إشارات تقطع الجلسة وتقرّب قفل المحاولات.
     private func reloginSilently() async throws {
         let now = Date()
         reloginTimes = reloginTimes.filter { now.timeIntervalSince($0) < 120 }
-        guard reloginTimes.count < 3, !password.isEmpty, !host.isEmpty else {
+        guard reloginTimes.count < 1, !password.isEmpty, !host.isEmpty else {
             throw RouterError.sessionExpired("125003")
         }
         if let last = reloginTimes.last {
@@ -232,8 +219,9 @@ actor HuaweiClient {
         let signature = Crypto.hmacSHA256(key: Data(authMessage.utf8), message: storedKey)
         let proof = Crypto.hex(Crypto.xor(clientKey, signature))
         // لا fetchSesTok هنا: جلسة جديدة تمسح حالة التحدي المرتبطة بالجلسة الحالية
-        // loginflag=2 جزء من طلب EzCtrl/الأصلي؛ غيابه كان يترك H155 بلا جلسة مدير
-        let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce><loginflag>2</loginflag></request>"
+        // بدون loginflag: إضافته في 1.6 منعت الدخول أبداً على جهاز فراس (125003)،
+        // وبدونها كانت النسخة السابقة تدخل فعلياً؛ نرجع لطريقة الدخول الشغالة.
+        let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce></request>"
         let xml2: String
         do {
             xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2)
@@ -248,9 +236,9 @@ actor HuaweiClient {
             guard serverSig.lowercased() == expected else { return .authFailed("108006") }
             return .success
         }
-        // بلا توقيع خادم لا نعلن نجاحاً إلا برد OK صريح؛ غيره فشل برمزه إن وجد
-        if xml2.contains("<response>OK</response>") { return .success }
-        return .authFailed(Self.tag("code", in: xml2) ?? "108006")
+        // رد بلا رمز خطأ (request ترمي عند أي <error>) هو قبول الراوتر كما في
+        // النسخة الشغالة؛ التشدد هنا في 1.6 كان جزءاً من منع الدخول.
+        return .success
     }
 
     /// الطريقة القديمة password_type=4 بصيغتها المعروفة فقط، محاولة واحدة
@@ -363,24 +351,8 @@ actor HuaweiClient {
         s.nrBw = s.nrBw.filter { $0.isNumber || $0 == "." }
         s.networkType = (s.nrRsrp != nil || !s.nrBand.isEmpty) ? "5G" : "4G"
 
-        // PCI الثانوي (وأي نقص) من seccellinfo، بمطابقة القناة
-        if let secXml = try? await get("/api/device/seccellinfo") {
-            for b in Self.blocks("cell", in: secXml) + Self.blocks("Cell", in: secXml) {
-                let earfcn = Self.dlEarfcn(Self.tag("earfcn", in: b) ?? Self.tag("arfcn", in: b) ?? "")
-                let pci = Self.tag("pci", in: b) ?? ""
-                let band = (Self.tag("band", in: b) ?? "").uppercased()
-                if !s.secEarfcn.isEmpty, earfcn == s.secEarfcn {
-                    if s.secPci.isEmpty { s.secPci = pci }
-                } else if !s.nrSecEarfcn.isEmpty, earfcn == s.nrSecEarfcn {
-                    if s.nrSecPci.isEmpty { s.nrSecPci = pci }
-                } else if band.hasPrefix("N"), s.nrSecBand.isEmpty {
-                    s.nrSecBand = band; s.nrSecEarfcn = earfcn; s.nrSecPci = pci
-                } else if band.hasPrefix("B"), s.secBand.isEmpty {
-                    s.secBand = band; s.secEarfcn = earfcn; s.secPci = pci
-                }
-                if s.nrPci.isEmpty, band.hasPrefix("N"), earfcn == s.nrEarfcn { s.nrPci = pci }
-            }
-        }
+        // بلا طلب seccellinfo ثانٍ مع كل إشارة: طلب واحد هادي فقط،
+        // وPCI الثانوي يُقرأ من شاشة الخلايا عند فتحها.
         return s
     }
     func deviceInfo() async throws -> DeviceInfo {
