@@ -210,7 +210,7 @@ struct DeviceInfoView: View {
                     .font(.caption).foregroundStyle(.gray)
             }.padding()
         }.background(Theme.bg).navigationTitle("معلومات الجهاز")
-            .task { if vm.connected { await vm.refreshAll() } }
+            .task { if vm.connected { await vm.refreshInfo() } }
     }
     private func masked(_ v: String) -> String {
         guard v.count > 4 else { return v.isEmpty ? "—" : "••••" }

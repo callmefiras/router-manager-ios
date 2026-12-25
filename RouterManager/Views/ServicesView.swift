@@ -11,6 +11,8 @@ struct ServicesView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 10) {
+                    Color.clear.frame(height: 0)
+                        .task { if vm.connected { await vm.refreshInfo() } }
                     if !vm.statusMessage.isEmpty {
                         Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
                             .frame(maxWidth: .infinity, alignment: .leading)
