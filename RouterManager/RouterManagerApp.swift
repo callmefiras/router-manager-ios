@@ -26,7 +26,7 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.bottom, 74)
+            .padding(.bottom, 58)
             floatingBar
         }
         .background(Color.black)
@@ -38,22 +38,22 @@ struct ContentView: View {
             tabButton(2, "الخدمات", "wrench.and.screwdriver.fill", Theme.orange)
             tabButton(3, "الإعدادات", "gearshape.fill", Theme.accent)
         }
-        .padding(8)
+        .padding(6)
         .background(Color(red: 0.09, green: 0.10, blue: 0.14).opacity(0.97))
         .clipShape(RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.10)))
-        .padding(.horizontal, 18)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 22)
+        .padding(.bottom, 8)
     }
     private func tabButton(_ index: Int, _ title: String, _ icon: String, _ color: Color) -> some View {
         Button { tab = index } label: {
             HStack(spacing: 6) {
-                Image(systemName: icon)
+                Image(systemName: icon).font(.system(size: 15))
                 if tab == index { Text(title).font(.caption.bold()).lineLimit(1) }
             }
             .foregroundStyle(tab == index ? color : .gray)
             .padding(.horizontal, tab == index ? 14 : 12)
-            .padding(.vertical, 12)
+            .padding(.vertical, 8)
             .background(tab == index ? color.opacity(0.15) : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16)

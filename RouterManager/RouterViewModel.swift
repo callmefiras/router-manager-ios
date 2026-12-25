@@ -32,6 +32,8 @@ final class RouterViewModel: ObservableObject {
     @Published var parentalRules: [ParentalRule] = []
     @Published var portRules: [PortRule] = []
     @Published var blockedMACs: [String] = []
+    @Published var dnsPrimary = ""
+    @Published var dnsSecondary = ""
 
     let client = HuaweiClient()
     private var pollTask: Task<Void, Never>?
@@ -117,6 +119,10 @@ final class RouterViewModel: ObservableObject {
             if let passwordOverride { Keychain.save(password: passwordOverride, for: device.id) }
             connected = true; statusMessage = "متصل"
             await refreshAll(); startPolling()
+        } catch RouterError.sessionExpired(_) {
+            // اتصال دائم: نبقى في وضع الاتصال والاستطلاع يعيد الدخول صامتاً
+            connected = true; statusMessage = "جارٍ إعادة الاتصال بالراوتر تلقائياً…"
+            startPolling()
         } catch {
             connected = false; statusMessage = error.localizedDescription
         }
@@ -137,7 +143,7 @@ final class RouterViewModel: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                let secs = max(1, self?.refreshSeconds ?? 1)
+                let secs = max(3, self?.refreshSeconds ?? 3) // هادي: لا طلبات زايدة تقطع الجلسة
                 try? await Task.sleep(nanoseconds: UInt64(secs) * 1_000_000_000)
                 guard let self, self.connected else { return }
                 await self.refreshSignal()
@@ -145,7 +151,7 @@ final class RouterViewModel: ObservableObject {
         }
     }
     func refreshSignal() async {
-        guard !refreshing else { return }
+        guard !refreshing, !busy else { return }
         refreshing = true
         await refreshSignalInternal()
         refreshing = false
@@ -158,13 +164,12 @@ final class RouterViewModel: ObservableObject {
                 signalHistory.append(v)
                 if signalHistory.count > 120 { signalHistory.removeFirst(signalHistory.count - 120) }
             }
-        } catch RouterError.sessionExpired(let code) {
-            // لا نطارد جلسة ميتة كل ثانية حتى لا يُقفل الدخول
-            connected = false; pollTask?.cancel(); pollTask = nil
-            statusMessage = "انتهت الجلسة (\(code))، أعد الاتصال."
+        } catch RouterError.sessionExpired(_) {
+            // العميل يعيد الدخول صامتاً بسقف محاولات؛ لا نفصل ولا نعرض انتهاء جلسة
+            statusMessage = "جارٍ إعادة الاتصال بالراوتر تلقائياً…"
             return
         } catch { }
-        if let t = try? await client.traffic() { traffic = t }
+        // لا طلب حركة مع كل استطلاع؛ الإشارة طلب واحد فقط
     }
     func refreshAll() async {
         guard !refreshing else { return }
@@ -172,25 +177,35 @@ final class RouterViewModel: ObservableObject {
         await refreshSignalInternal()
         if connected {
             if let i = try? await client.deviceInfo() { info = i }
-            if let c = try? await client.neighborCells() {
-                cells = c
-                for cell in c where !cellLog.contains(where: { $0.pci == cell.pci && $0.earfcn == cell.earfcn }) {
-                    cellLog.insert(cell, at: 0)
-                }
-                if cellLog.count > 100 { cellLog = Array(cellLog.prefix(100)) }
-            }
-            if let h = try? await client.connectedHosts() { hosts = h }
-            if let p = try? await client.apnProfiles() { profiles = p }
-            if let m = try? await client.smsList() { messages = m }
+            if let d = try? await client.dnsSettings() { dnsPrimary = d.primary; dnsSecondary = d.secondary }
+            await refreshCellsInternal()
         }
         refreshing = false
     }
+    private func refreshCellsInternal() async {
+        if let c = try? await client.neighborCells() {
+            cells = c
+            for cell in c where !cellLog.contains(where: { $0.pci == cell.pci && $0.earfcn == cell.earfcn }) {
+                cellLog.insert(cell, at: 0)
+            }
+            if cellLog.count > 100 { cellLog = Array(cellLog.prefix(100)) }
+        }
+    }
+    /// تحديث خفيف لشاشة واحدة فقط، بدل سيل طلبات يجهد الجلسة
+    func refreshCells() async {
+        guard connected, !refreshing, !busy else { return }
+        refreshing = true; await refreshCellsInternal(); refreshing = false
+    }
+    func refreshProfiles() async { if let p = try? await client.apnProfiles() { profiles = p } }
+    func refreshHosts() async { if let h = try? await client.connectedHosts() { hosts = h } }
+    func refreshMessages() async { if let m = try? await client.smsList() { messages = m } }
     func run(_ label: String, _ work: @escaping () async throws -> String) async {
         busy = true; statusMessage = label
         do { statusMessage = try await work() }
+        catch RouterError.sessionExpired(_) { statusMessage = "جارٍ إعادة الاتصال بالراوتر تلقائياً…" }
         catch { statusMessage = error.localizedDescription }
         busy = false
-        if connected { await refreshAll() }
+        if connected { await refreshSignal() } // طلب واحد هادي بعد الخدمة
     }
     func saveReading(place: String) {
         readings.insert(Reading(place: place, rsrp: signal.rsrp, sinr: signal.sinr, score: signal.score), at: 0)

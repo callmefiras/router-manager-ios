@@ -12,6 +12,9 @@ actor HuaweiClient {
     // التوكن يدوّر مع كل رد وهو أحادي الاستخدام؛ الطلبات المتوازية
     // (استطلاع + تحديث + اتصال تلقائي) كانت تتنافس عليه فتنتهي الجلسة فوراً.
     // لذلك كل طلب HTTP يمر بقفل FIFO واحد داخل الـ actor.
+    private var loginInProgress = false
+    private var loginWaiters: [CheckedContinuation<Void, Never>] = []
+    private var reloginTimes: [Date] = []
     private var requestBusy = false
     private var requestWaiters: [CheckedContinuation<Void, Never>] = []
     private func acquireRequest() async {
@@ -108,6 +111,24 @@ actor HuaweiClient {
     }
 
     func connect(host: String, username: String, password: String) async throws {
+        // اتصال واحد فقط في أي لحظة: الاستطلاع أثناء الدخول كان يبدأ دخولاً
+        // ثانياً متزامناً فتتصادم الجلستان وتنتهي بـ125003 فوراً.
+        if loginInProgress {
+            await withCheckedContinuation { loginWaiters.append($0) }
+            if isLoggedIn { return }
+            // فشل الدخول الأصلي: لا نكدّس محاولة ثانية من المنتظرين
+            throw RouterError.sessionExpired("125003")
+        }
+        loginInProgress = true
+        defer {
+            loginInProgress = false
+            let waiters = loginWaiters; loginWaiters = []
+            waiters.forEach { $0.resume() }
+        }
+        try await performConnect(host: host, username: username, password: password)
+    }
+
+    private func performConnect(host: String, username: String, password: String) async throws {
         self.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: "")
             .components(separatedBy: "/").first ?? ""
@@ -118,19 +139,31 @@ actor HuaweiClient {
         do {
             try await loginOnce()
         } catch RouterError.sessionExpired(_) {
-            // جلسة/توكن قديم عالق من محاولة سابقة: محاولة واحدة نظيفة فقط
             try await loginOnce()
         }
-        // تحقق فعلي أن الجلسة حية قبل إعلان الاتصال؛ إن ماتت فوراً نعيد الدخول مرة
         do {
             _ = try await request(path: "/api/device/signal")
         } catch RouterError.sessionExpired(_) {
             try await loginOnce()
             _ = try? await request(path: "/api/device/signal")
-        } catch {
-            // خطأ غير الجلسة لا ينفي نجاح الدخول نفسه
-        }
+        } catch { }
         isLoggedIn = true
+    }
+
+    /// إعادة دخول صامتة عند 125003 مع سقف يمنع الحلقات وقفل المحاولات:
+    /// 3 مرات كحد أقصى في دقيقتين، وبتراجع متدرج بينها.
+    private func reloginSilently() async throws {
+        let now = Date()
+        reloginTimes = reloginTimes.filter { now.timeIntervalSince($0) < 120 }
+        guard reloginTimes.count < 3, !password.isEmpty, !host.isEmpty else {
+            throw RouterError.sessionExpired("125003")
+        }
+        if let last = reloginTimes.last {
+            let wait = max(0, 2 - now.timeIntervalSince(last))
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        }
+        reloginTimes.append(Date())
+        try await connect(host: host, username: username, password: password)
     }
 
     private func loginOnce() async throws {
@@ -217,43 +250,117 @@ actor HuaweiClient {
     }
 
     private func ensureSession() async throws {
-        if !isLoggedIn { try await connect(host: host, username: username, password: password) }
+        if !isLoggedIn { try await reloginSilently() }
     }
     func get(_ path: String) async throws -> String {
         try await ensureSession()
         do { return try await request(path: path) }
         catch RouterError.sessionExpired(_) {
-            try await connect(host: host, username: username, password: password)
+            // 125003: إعادة دخول صامتة وإعادة الطلب مرة واحدة، بدون إزعاج المستخدم
+            try await reloginSilently()
             return try await request(path: path)
         }
     }
     func post(_ path: String, _ body: String) async throws -> String {
         try await ensureSession()
-        // لا fetchSesTok هنا: ينشئ جلسة جديدة غير مسجّلة ويمسح تسجيل الدخول
         do { return try await request(path: path, method: "POST", body: body) }
         catch RouterError.sessionExpired(_) {
-            try await connect(host: host, username: username, password: password)
+            try await reloginSilently()
             return try await request(path: path, method: "POST", body: body)
         }
     }
 
     // MARK: - القراءة
+    /// مكوّن واحد من نص band المركّب، مثل: 20MHz@1450(B3)
+    private struct Carrier { var bw: String; var earfcn: String; var band: String; var isNR: Bool }
+    private static func parseCarriers(_ raw: String) -> [Carrier] {
+        // الصيغة الفعلية في H155: 20MHz@1450(B3) + 20MHz@500(B1) + 100MHz@656640(N77) + 100MHz@640776(N77)
+        guard let re = try? NSRegularExpression(
+            pattern: #"([0-9]+(?:\.[0-9]+)?)\s*MHz\s*@\s*([0-9]+)\s*\(\s*([BN][0-9]+)\s*\)"#,
+            options: [.caseInsensitive]) else { return [] }
+        let ns = raw as NSString
+        return re.matches(in: raw, range: NSRange(location: 0, length: ns.length)).map { m in
+            let band = ns.substring(with: m.range(at: 3)).uppercased()
+            return Carrier(bw: ns.substring(with: m.range(at: 1)),
+                           earfcn: ns.substring(with: m.range(at: 2)),
+                           band: band, isNR: band.hasPrefix("N"))
+        }
+    }
+    private static func dlEarfcn(_ raw: String) -> String {
+        // earfcn يأتي أحياناً: DL:1450 UL:19450 — الأصلي يعرض DL فقط
+        if let r = raw.range(of: #"DL:\s*([0-9]+)"#, options: .regularExpression) {
+            return raw[r].filter(\.isNumber)
+        }
+        return raw.filter(\.isNumber)
+    }
+    private static func shortBand(_ raw: String) -> String {
+        if let c = parseCarriers(raw).first { return c.band }
+        let up = raw.uppercased()
+        return up.count <= 4 ? up : ""
+    }
+
     func signal() async throws -> SignalInfo {
         let xml = try await get("/api/device/signal")
         var s = SignalInfo()
         s.rsrp = num("rsrp", in: xml); s.rsrq = num("rsrq", in: xml)
         s.sinr = num("sinr", in: xml); s.rssi = num("rssi", in: xml)
         s.nrRsrp = num("nrrsrp", in: xml); s.nrRsrq = num("nrrsrq", in: xml); s.nrSinr = num("nrsinr", in: xml)
-        s.band = Self.tag("band", in: xml) ?? ""
-        s.nrBand = Self.tag("nrband", in: xml) ?? ""
-        s.nrPci = Self.tag("nrpci", in: xml) ?? ""
-        s.nrEarfcn = Self.tag("nrarfcn", in: xml) ?? ""
         s.nrRssi = num("nrrssi", in: xml)
-        s.lteBw = Self.tag("lbandwidth", in: xml) ?? Self.tag("bandwidth", in: xml) ?? ""
-        s.nrBw = Self.tag("nrbandwidth", in: xml) ?? ""
-        s.pci = Self.tag("pci", in: xml) ?? ""; s.earfcn = Self.tag("earfcn", in: xml) ?? Self.tag("nrarfcn", in: xml) ?? ""
+        s.pci = Self.tag("pci", in: xml) ?? ""
+        s.earfcn = Self.dlEarfcn(Self.tag("dl_earfcn", in: xml) ?? Self.tag("earfcn", in: xml) ?? "")
+        s.nrPci = Self.tag("nrpci", in: xml) ?? Self.tag("nr_pci", in: xml) ?? ""
+        s.nrEarfcn = Self.dlEarfcn(Self.tag("nrearfcn", in: xml) ?? Self.tag("nr_dl_earfcn", in: xml)
+                                   ?? Self.tag("nrarfcn", in: xml) ?? "")
+        s.lteBw = Self.tag("lbandwidth", in: xml) ?? Self.tag("lte_bandwidth", in: xml)
+            ?? Self.tag("dlbandwidth", in: xml) ?? Self.tag("bandwidth", in: xml) ?? ""
+        s.nrBw = Self.tag("nrbandwidth", in: xml) ?? Self.tag("nr5g_bandwidth", in: xml)
+            ?? Self.tag("nr_dlbandwidth", in: xml) ?? ""
         s.cellId = Self.tag("cell_id", in: xml) ?? ""
-        s.networkType = s.nrRsrp != nil ? "5G" : "4G"
+
+        // الأساسي/الثانوي لكل 4G و5G من نص band المركّب نفسه
+        let rawBand = Self.tag("band", in: xml) ?? ""
+        let carriers = Self.parseCarriers(rawBand)
+        let lte = carriers.filter { !$0.isNR }
+        let nr = carriers.filter { $0.isNR }
+        if let primary = lte.first(where: { $0.earfcn == s.earfcn }) ?? lte.first {
+            s.band = primary.band; s.earfcn = primary.earfcn; s.lteBw = primary.bw
+            if let sec = lte.first(where: { $0.earfcn != primary.earfcn }) {
+                s.secBand = sec.band; s.secEarfcn = sec.earfcn; s.secBw = sec.bw
+            }
+        } else {
+            // لا مكوّنات: band قد يكون B3 وحده
+            s.band = rawBand.uppercased().hasPrefix("B") && rawBand.count <= 4 ? rawBand.uppercased() : ""
+        }
+        if let primary = nr.first(where: { $0.earfcn == s.nrEarfcn }) ?? nr.first {
+            s.nrBand = primary.band; s.nrEarfcn = primary.earfcn; s.nrBw = primary.bw
+            if let sec = nr.first(where: { $0.earfcn != primary.earfcn }) {
+                s.nrSecBand = sec.band; s.nrSecEarfcn = sec.earfcn; s.nrSecBw = sec.bw
+            }
+        } else if let nb = Self.tag("nrband", in: xml), nb.count <= 4 {
+            s.nrBand = nb.uppercased()
+        }
+        s.lteBw = s.lteBw.filter { $0.isNumber || $0 == "." }
+        s.nrBw = s.nrBw.filter { $0.isNumber || $0 == "." }
+        s.networkType = (s.nrRsrp != nil || !s.nrBand.isEmpty) ? "5G" : "4G"
+
+        // PCI الثانوي (وأي نقص) من seccellinfo، بمطابقة القناة
+        if let secXml = try? await get("/api/device/seccellinfo") {
+            for b in Self.blocks("cell", in: secXml) + Self.blocks("Cell", in: secXml) {
+                let earfcn = Self.dlEarfcn(Self.tag("earfcn", in: b) ?? Self.tag("arfcn", in: b) ?? "")
+                let pci = Self.tag("pci", in: b) ?? ""
+                let band = (Self.tag("band", in: b) ?? "").uppercased()
+                if !s.secEarfcn.isEmpty, earfcn == s.secEarfcn {
+                    if s.secPci.isEmpty { s.secPci = pci }
+                } else if !s.nrSecEarfcn.isEmpty, earfcn == s.nrSecEarfcn {
+                    if s.nrSecPci.isEmpty { s.nrSecPci = pci }
+                } else if band.hasPrefix("N"), s.nrSecBand.isEmpty {
+                    s.nrSecBand = band; s.nrSecEarfcn = earfcn; s.nrSecPci = pci
+                } else if band.hasPrefix("B"), s.secBand.isEmpty {
+                    s.secBand = band; s.secEarfcn = earfcn; s.secPci = pci
+                }
+                if s.nrPci.isEmpty, band.hasPrefix("N"), earfcn == s.nrEarfcn { s.nrPci = pci }
+            }
+        }
         return s
     }
     func deviceInfo() async throws -> DeviceInfo {
@@ -287,8 +394,8 @@ actor HuaweiClient {
         var cells: [CellInfo] = []
         if let xml = try? await get("/api/device/nbrcellinfo") {
             for b in Self.blocks("cell", in: xml) + Self.blocks("Cell", in: xml) {
-                let band = Self.tag("band", in: b) ?? ""
-                cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.tag("earfcn", in: b) ?? "",
+                let band = Self.shortBand(Self.tag("band", in: b) ?? "")
+                cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.dlEarfcn(Self.tag("earfcn", in: b) ?? ""),
                                       band: band, rsrp: num("rsrp", in: b),
                                       rsrq: num("rsrq", in: b), sinr: num("sinr", in: b), rssi: num("rssi", in: b),
                                       bw: Self.tag("bandwidth", in: b) ?? Self.tag("bw", in: b) ?? "",
@@ -297,8 +404,8 @@ actor HuaweiClient {
         }
         if let xml = try? await get("/api/device/seccellinfo") {
             for b in Self.blocks("cell", in: xml) + Self.blocks("Cell", in: xml) {
-                let band = Self.tag("band", in: b) ?? ""
-                cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.tag("earfcn", in: b) ?? "",
+                let band = Self.shortBand(Self.tag("band", in: b) ?? "")
+                cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.dlEarfcn(Self.tag("earfcn", in: b) ?? ""),
                                       band: band, rsrp: num("rsrp", in: b),
                                       rsrq: num("rsrq", in: b), sinr: num("sinr", in: b), rssi: num("rssi", in: b),
                                       bw: Self.tag("bandwidth", in: b) ?? Self.tag("bw", in: b) ?? "",
@@ -343,40 +450,76 @@ actor HuaweiClient {
     func setDefaultAPN(index: String) async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><SetDefault>\(index)</SetDefault></request>"
         _ = try await post("/api/dialup/profiles", body)
+        // تحقق فعلي: الافتراضي صار هو المطلوب، وإلا فالأمر لم يُنفذ
+        let profiles = try await apnProfiles()
+        guard profiles.first(where: { $0.isDefault })?.id == index else {
+            throw RouterError.api("APN")
+        }
     }
     func setMobileData(_ on: Bool) async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><dataswitch>\(on ? 1 : 0)</dataswitch></request>"
         _ = try await post("/api/dialup/mobile-dataswitch", body)
     }
-    /// تغيير IP فعلياً: تبديل APN الافتراضي والرجوع، أو إطفاء/تشغيل البيانات، مع تحقق
-    func changeIP() async throws -> (old: String, new: String) {
+    private func waitForIP(old: String, seconds: Int) async -> String {
+        var last = ""
+        for _ in 0..<(seconds / 3) {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if let info = try? await deviceInfo(), !info.wanIP.isEmpty {
+                last = info.wanIP
+                if last != old { return last }
+            }
+        }
+        return last
+    }
+    /// تغيير IP فعلياً مثل الأصلي: إعادة اتصال المودم ثم تحقق أن العنوان تغيّر.
+    /// أولاً تبديل APN والرجوع، وإن رجع نفس IP نجرّب إطفاء/تشغيل البيانات.
+    /// لا نعلن نجاحاً إلا بتغيّر فعلي؛ وإن أعطى المشغّل نفس العنوان نقولها صراحة.
+    func changeIP() async throws -> (old: String, new: String, changed: Bool) {
         let oldIP = (try? await deviceInfo())?.wanIP ?? ""
         let profiles = (try? await apnProfiles()) ?? []
+        var ip = ""
         if profiles.count > 1, let current = profiles.first(where: { $0.isDefault }),
            let other = profiles.first(where: { !$0.isDefault }) {
             try await setDefaultAPN(index: other.id)
-            try await Task.sleep(nanoseconds: 8_000_000_000)
-            try await setDefaultAPN(index: current.id)
-        } else {
+            ip = await waitForIP(old: oldIP, seconds: 15)
+            // الرجوع للملف الأصلي دائماً (تراجع)، حتى لو تغيّر IP على البديل
+            try? await setDefaultAPN(index: current.id)
+            ip = await waitForIP(old: oldIP, seconds: 18)
+        }
+        if ip.isEmpty || ip == oldIP {
             try await setMobileData(false)
             try await Task.sleep(nanoseconds: 5_000_000_000)
             try await setMobileData(true)
+            ip = await waitForIP(old: oldIP, seconds: 24)
         }
-        for _ in 0..<6 {
-            try await Task.sleep(nanoseconds: 4_000_000_000)
-            if let info = try? await deviceInfo(), !info.wanIP.isEmpty {
-                return (oldIP, info.wanIP)
-            }
-        }
-        return (oldIP, (try? await deviceInfo())?.wanIP ?? "")
+        if ip.isEmpty { ip = (try? await deviceInfo())?.wanIP ?? "" }
+        return (oldIP, ip, !ip.isEmpty && ip != oldIP)
     }
     func dnsSettings() async throws -> (primary: String, secondary: String) {
         let xml = try await get("/api/dhcp/settings")
-        return (Self.tag("PrimaryDns", in: xml) ?? "", Self.tag("SecondaryDns", in: xml) ?? "")
+        let manual = (Self.tag("DnsStatus", in: xml) ?? "0") == "1"
+            || (Self.tag("dynamicsetdnsmanual", in: xml) ?? "0") == "1"
+        if manual {
+            return (Self.tag("PrimaryDns", in: xml) ?? Self.tag("dynamicprimarydns", in: xml) ?? "",
+                    Self.tag("SecondaryDns", in: xml) ?? Self.tag("dynamicsecondarydns", in: xml) ?? "")
+        }
+        // تلقائي: القيم الحية من المشغّل إن كشفها الجهاز
+        return (Self.tag("dynamicprimarydns", in: xml) ?? Self.tag("PrimaryDns", in: xml) ?? "",
+                Self.tag("dynamicsecondarydns", in: xml) ?? Self.tag("SecondaryDns", in: xml) ?? "")
     }
-    func setDNS(primary: String, secondary: String) async throws {
+    /// كتابة DNS فعلياً في حقول DHCP + الحقول الديناميكية إن وجدت، ثم إعادة قراءة وتحقق
+    @discardableResult
+    func setDNS(primary: String, secondary: String) async throws -> (primary: String, secondary: String) {
         let current = try await get("/api/dhcp/settings")
         func keep(_ tag: String, _ fallback: String) -> String { Self.tag(tag, in: current) ?? fallback }
+        let manual = !primary.isEmpty
+        var extra = ""
+        // بعض الإصدارات (H155) تقرأ الحقول الديناميكية؛ نكتبها فقط إن كانت موجودة أصلاً
+        if current.contains("<dynamicsetdnsmanual>") {
+            extra += "<dynamicsetdnsmanual>\(manual ? 1 : 0)</dynamicsetdnsmanual>"
+            extra += "<dynamicprimarydns>\(primary)</dynamicprimarydns>"
+            extra += "<dynamicsecondarydns>\(secondary)</dynamicsecondarydns>"
+        }
         let body = """
         <?xml version="1.0" encoding="UTF-8"?><request>\
         <DhcpIPAddress>\(keep("DhcpIPAddress", "192.168.8.1"))</DhcpIPAddress>\
@@ -385,9 +528,12 @@ actor HuaweiClient {
         <DhcpStartIPAddress>\(keep("DhcpStartIPAddress", "192.168.8.100"))</DhcpStartIPAddress>\
         <DhcpEndIPAddress>\(keep("DhcpEndIPAddress", "192.168.8.200"))</DhcpEndIPAddress>\
         <DhcpLeaseTime>\(keep("DhcpLeaseTime", "86400"))</DhcpLeaseTime>\
-        <DnsStatus>1</DnsStatus><PrimaryDns>\(primary)</PrimaryDns><SecondaryDns>\(secondary)</SecondaryDns></request>
+        <DnsStatus>\(manual ? 1 : 0)</DnsStatus><PrimaryDns>\(primary)</PrimaryDns><SecondaryDns>\(secondary)</SecondaryDns>\(extra)</request>
         """
         _ = try await post("/api/dhcp/settings", body)
+        let after = try await dnsSettings()
+        if manual && after.primary != primary { throw RouterError.api("DNS") }
+        return after
     }
 
     // MARK: - النطاقات والخلية والأوضاع
@@ -399,8 +545,13 @@ actor HuaweiClient {
         <?xml version="1.0" encoding="UTF-8"?><request><NetworkMode>\(mode.rawValue)</NetworkMode>\
         <NetworkBand>3FFFFFFF</NetworkBand><LTEBand>\(lteMask)</LTEBand><NRBand>\(nrMask)</NRBand></request>
         """
-        do { _ = try await post("/api/net/net-mode", modern) }
-        catch { _ = try await post("/api/net/net-mode", modern) }
+        _ = try await post("/api/net/net-mode", modern)
+        // تحقق بإعادة القراءة إن كشفها الجهاز؛ اختلاف القناع يعني عدم تنفيذ
+        if let xml = try? await get("/api/net/net-mode"),
+           let applied = Self.tag("LTEBand", in: xml), !applied.isEmpty,
+           applied.uppercased() != lteMask.uppercased() {
+            throw RouterError.api("BAND")
+        }
     }
     func setNetworkMode(_ mode: NetworkMode) async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><NetworkMode>\(mode.rawValue)</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>7FFFFFFFFFFFFFFF</LTEBand><NRBand>3FFFFFFFFFFFFFFF</NRBand></request>"

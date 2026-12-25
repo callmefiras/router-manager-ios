@@ -15,6 +15,9 @@ struct SignalInfo: Equatable {
     var nrBand: String = ""; var nrPci: String = ""; var nrEarfcn: String = ""
     var lteBw: String = ""; var nrBw: String = ""
     var band: String = ""; var pci: String = ""; var earfcn: String = ""
+    // الثانوي مستخرج من نص band المركّب ومن seccellinfo
+    var secBand: String = ""; var secPci: String = ""; var secEarfcn: String = ""; var secBw: String = ""
+    var nrSecBand: String = ""; var nrSecPci: String = ""; var nrSecEarfcn: String = ""; var nrSecBw: String = ""
     var cellId: String = ""; var networkType: String = ""
     var score: Int {
         var s = 0.0; var n = 0.0
@@ -115,12 +118,15 @@ enum RouterError: LocalizedError {
             case "108006": return "كلمة مرور الراوتر غير صحيحة (108006). تأكد منها من صفحة الراوتر، ولا تكرر المحاولة كثيراً حتى لا تُقفل."
             case "108007", "108009": return "تسجيل الدخول مقفل مؤقتاً من كثرة المحاولات (\(m)). انتظر قليلاً ثم حاول مرة واحدة."
             case "108002": return "اسم المستخدم غير صحيح (108002)، غالباً admin."
-            case "100003", "125002", "125003": return "انتهت جلسة الراوتر (\(m))، أعد الاتصال."
+            case "100003", "125002", "125003": return "جارٍ إعادة الاتصال بالراوتر تلقائياً…"
+            case "DNS": return "المودم لم يثبّت DNS الجديد عند إعادة القراءة؛ لم يُعلن نجاح وهمي."
+            case "APN": return "المودم لم يبدّل ملف APN الافتراضي عند التحقق."
+            case "BAND": return "المودم لم يثبّت النطاقات عند إعادة القراءة."
             default: return "خطأ من الراوتر: \(m)"
             }
         case .emptyPassword: return "أدخل كلمة مرور صفحة الراوتر أولاً ثم اضغط اتصال."
         case .loginFailed: return "فشل تسجيل الدخول. تحقق من اسم المستخدم وكلمة المرور، وانتبه لقفل المحاولات."
-        case .sessionExpired(let c): return "انتهت الجلسة (\(c))، أعد الاتصال."
+        case .sessionExpired(_): return "جارٍ إعادة الاتصال بالراوتر تلقائياً…"
         case .timeout: return "انتهت مهلة الاتصال بالراوتر."
         case .invalidResponse: return "رد غير مفهوم من الراوتر."
         }
