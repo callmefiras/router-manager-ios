@@ -23,12 +23,37 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
+      - name: Verify app bundle and embed entitlements
+        run: |
+          APP=build/Build/Products/Release-iphoneos/RouterManager.app
+          test -x "$APP/RouterManager"
+          plutil -lint "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Info.plist"
+          # Concrete entitlements so external signers can read application-identifier
+          # (fixes: No value was provided for the parameter 'appIdName').
+          # The user's certificate signer replaces team/bundle id when re-signing.
+          cat > /tmp/RouterManager.entitlements <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>application-identifier</key><string>ABCDE12345.com.firas.routermanager</string>
+          <key>com.apple.developer.team-identifier</key><string>ABCDE12345</string>
+          <key>keychain-access-groups</key><array><string>ABCDE12345.com.firas.routermanager</string></array>
+          <key>get-task-allow</key><false/>
+          </dict></plist>
+          EOF
+          codesign --force --deep --sign - --entitlements /tmp/RouterManager.entitlements "$APP"
+          codesign --verify --deep --strict "$APP"
+          codesign -d --entitlements :- "$APP"
       - name: Package IPA
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/RouterManager.app Payload/
           zip -qry RouterManager-unsigned.ipa Payload
           ls -lh RouterManager-unsigned.ipa
+          unzip -l RouterManager-unsigned.ipa | head -30
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
