@@ -21,8 +21,19 @@ struct ServicesView: View {
                         navTile("globe", "تغيير DNS", "", Theme.accent) { DNSView() }
                         tileButton("iphone.gen3", "إصلاح IMEI", "غير مفعّل", .gray) { showIMEI = true }
                         navTile("simcard.fill", "تغيير APN", "", Theme.orange) { APNView() }
-                        navTile("terminal.fill", "AT Commands", "", Theme.purple) { ATView() }
                     }
+                    NavigationLink { ATView() } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "terminal.fill").font(.title3).foregroundStyle(.white)
+                                .frame(width: 48, height: 48).background(Theme.purple)
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                            Text("AT Commands").font(.headline).foregroundStyle(.white)
+                            Spacer()
+                            Image(systemName: "chevron.left").foregroundStyle(.gray)
+                        }.padding(12).background(Theme.card)
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07)))
+                    }.buttonStyle(.plain)
                     section("الفحص والقياسات", "TESTS & MEASUREMENTS") {
                         navTile("wand.and.stars", "التحسين الذكي", "", Theme.orange) { OptimizerView() }
                         navTile("antenna.radiowaves.left.and.right", "فحص الترددات", "", Theme.purple) { CellsView() }
@@ -70,7 +81,7 @@ struct ServicesView: View {
                 }.padding()
             }
             .background(Theme.bg)
-            .navigationTitle("الخدمات")
+            .navigationBarHidden(true)
             .overlay { if processing || vm.busy { ProcessingOverlay() } }
             .alert("هل تريد بالتأكيد اعادة تعيين IP", isPresented: $confirmIP) {
                 Button("لا", role: .cancel) {}

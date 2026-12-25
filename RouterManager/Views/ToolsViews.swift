@@ -19,9 +19,19 @@ struct CellsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    Picker("التبويب", selection: $tab) {
-                        ForEach(["الخلايا المجاورة", "الخلايا الخلوية", "سجل الخلايا"], id: \.self) { Text($0).tag($0) }
-                    }.pickerStyle(.segmented)
+                    HStack(spacing: 8) {
+                        ForEach(["الخلايا المجاورة", "الخلايا الخلوية", "سجل الخلايا"], id: \.self) { t in
+                            Button(t) { tab = t }
+                                .font(.caption.bold()).lineLimit(1)
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                .background(tab == t ? Theme.green.opacity(0.16) : Theme.card)
+                                .foregroundStyle(tab == t ? Theme.green : .gray)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12)
+                                    .stroke(tab == t ? Theme.green : Color.white.opacity(0.08),
+                                            lineWidth: tab == t ? 1.5 : 1))
+                        }
+                    }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(["الكل", "5G", "4G", "أفضل تغطية", "اقل تشويش"], id: \.self) { f in
@@ -46,7 +56,7 @@ struct CellsView: View {
                 }.padding()
             }
             .background(Theme.bg)
-            .navigationTitle("الخلايا المجاورة")
+            .navigationBarHidden(true)
             .task { if vm.connected { await vm.refreshAll() } }
             .refreshable { if vm.connected { await vm.refreshAll() } }
         }

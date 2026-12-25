@@ -6,19 +6,15 @@ struct HomeView: View {
     @State private var showAddDevice = false
     @State private var showAntenna = false
     @State private var processing = false
-    @State private var place = ""
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
                     deviceBar
-                    if !vm.connected { connectCard }
                     quickTiles
                     activeBands
-                    bandsAndMode
                     trafficCard
-                    infoCard
                 }.padding()
             }
             .background(Theme.bg)
@@ -47,29 +43,35 @@ struct HomeView: View {
                         .font(.caption).foregroundStyle(vm.connected ? Theme.green : Theme.orange).lineLimit(2)
                 }
                 Spacer()
-                Circle().fill(vm.connected ? Theme.green : Theme.red).frame(width: 12, height: 12)
                 Button { showAddDevice = true } label: {
                     Image(systemName: "camera.fill").foregroundStyle(.white)
+                        .frame(width: 40, height: 40).background(Theme.card2)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
-                if vm.connected {
-                    Button(role: .destructive) { Task { await vm.disconnect() } } label: {
-                        Image(systemName: "power").foregroundStyle(Theme.red)
-                    }
-                }
+                Button {
+                    if vm.connected { Task { await vm.disconnect() } }
+                    else { Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) } }
+                } label: {
+                    Image(systemName: "power").font(.headline).foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(vm.connected ? Theme.red : Theme.green)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }.disabled(vm.busy)
             }
-        }
-    }
-
-    private var connectCard: some View {
-        Card {
-            VStack(spacing: 12) {
-                SecureField("كلمة مرور صفحة الراوتر", text: $password)
-                    .textFieldStyle(.roundedBorder)
-                Button(vm.busy ? "جارٍ الاتصال…" : "اتصال بالمودم") {
-                    Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) }
-                }.buttonStyle(.borderedProminent).disabled(vm.busy)
-                Text("كن على واي فاي المودم نفسه. كلمة المرور تُحفظ في Keychain فقط.")
-                    .font(.caption).foregroundStyle(.gray)
+            if !vm.connected {
+                HStack(spacing: 10) {
+                    SecureField("كلمة مرور صفحة الراوتر", text: $password)
+                        .textContentType(.password).autocorrectionDisabled()
+                        .padding(.horizontal, 12).padding(.vertical, 11)
+                        .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(.white)
+                    Button(vm.busy ? "جارٍ…" : "اتصال") {
+                        Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) }
+                    }.font(.headline).foregroundStyle(.white)
+                        .padding(.horizontal, 18).padding(.vertical, 11)
+                        .background(Theme.green).clipShape(RoundedRectangle(cornerRadius: 12))
+                        .disabled(vm.busy)
+                }.padding(.top, 10)
             }
         }
     }
@@ -96,9 +98,6 @@ struct HomeView: View {
             }
             NavigationLink { NetworkModeView() } label: {
                 ServiceTile(icon: "network", title: "وضع الشبكة", color: Theme.accent)
-            }
-            NavigationLink { CellLockView() } label: {
-                ServiceTile(icon: "lock.fill", title: "قفل الخلية", color: Theme.red)
             }
         }.buttonStyle(.plain)
     }
@@ -129,31 +128,6 @@ struct HomeView: View {
         }
     }
 
-    private var bandsAndMode: some View {
-        Card {
-            VStack(spacing: 12) {
-                SectionTitle(ar: "إدارة الترددات ووضع الشبكة", en: "BANDS & NETWORK MODE")
-                HStack(spacing: 10) {
-                    NavigationLink { BandsView() } label: {
-                        Text("إدارة الترددات").bold().frame(maxWidth: .infinity).padding(.vertical, 12)
-                            .background(Theme.purple.opacity(0.2)).foregroundStyle(Theme.purple)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
-                    NavigationLink { NetworkModeView() } label: {
-                        Text("وضع الشبكة").bold().frame(maxWidth: .infinity).padding(.vertical, 12)
-                            .background(Theme.accent.opacity(0.2)).foregroundStyle(Theme.accent)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
-                }.buttonStyle(.plain)
-                HStack {
-                    TextField("اسم المكان لحفظ قراءة", text: $place).textFieldStyle(.roundedBorder)
-                    Button("حفظ قراءة") { vm.saveReading(place: place.isEmpty ? "قراءة" : place); place = "" }
-                        .buttonStyle(.bordered)
-                }
-            }
-        }
-    }
-
     private var trafficCard: some View {
         Card {
             VStack(spacing: 10) {
@@ -166,19 +140,7 @@ struct HomeView: View {
         }
     }
 
-    private var infoCard: some View {
-        Card {
-            VStack(spacing: 10) {
-                SectionTitle(ar: "معلومات الجهاز", en: "DEVICE INFO")
-                RowItem(title: "الجهاز", value: vm.info.deviceName.isEmpty ? (vm.selected?.model ?? "") : vm.info.deviceName)
-                RowItem(title: "IP المودم الخارجي", value: vm.info.wanIP)
-                RowItem(title: "إصدار البرنامج", value: vm.info.softwareVersion)
-                NavigationLink { DeviceInfoView() } label: {
-                    Text("كل المعلومات").font(.caption.bold()).foregroundStyle(Theme.accent)
-                }
-            }
-        }
-    }
+
 }
 
 struct DeviceInfoView: View {

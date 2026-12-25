@@ -2,8 +2,8 @@ import SwiftUI
 
 enum Theme {
     static let bg = Color.black
-    static let card = Color(red: 0.07, green: 0.09, blue: 0.13)
-    static let card2 = Color(red: 0.10, green: 0.12, blue: 0.18)
+    static let card = Color(red: 0.043, green: 0.063, blue: 0.106)
+    static let card2 = Color(red: 0.063, green: 0.086, blue: 0.141)
     static let accent = Color(red: 0.35, green: 0.75, blue: 1.0)
     static let purple = Color(red: 0.62, green: 0.45, blue: 1.0)
     static let green = Color(red: 0.25, green: 0.9, blue: 0.45)
@@ -25,11 +25,11 @@ struct Card<Content: View>: View {
     var border: Color = Color.white.opacity(0.08)
     @ViewBuilder var content: Content
     var body: some View {
-        content.padding(14)
+        content.padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(border, lineWidth: 1))
     }
 }
 
@@ -71,15 +71,17 @@ struct ServiceTile: View {
     var color: Color = Theme.accent
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: icon).font(.title3).foregroundStyle(.white)
-                .frame(width: 52, height: 52)
-                .background(color).clipShape(RoundedRectangle(cornerRadius: 14))
+            Image(systemName: icon).font(.system(size: 22, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 56, height: 56)
+                .background(LinearGradient(colors: [color, color.opacity(0.65)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
             Text(title).font(.caption.bold()).foregroundStyle(.white)
                 .multilineTextAlignment(.center).lineLimit(2)
             if !subtitle.isEmpty {
                 Text(subtitle).font(.caption2).foregroundStyle(.gray).lineLimit(1)
             }
-        }.frame(maxWidth: .infinity, minHeight: 104).padding(.vertical, 10)
+        }.frame(maxWidth: .infinity, minHeight: 98).padding(.vertical, 10)
             .background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07)))
     }
