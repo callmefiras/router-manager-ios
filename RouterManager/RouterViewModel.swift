@@ -223,9 +223,12 @@ final class RouterViewModel: ObservableObject {
     }
     private func scheduleReconnect() {
         guard reconnectTask == nil, !manualDisconnect else { return }
+        // أوقف الاستطلاع فوراً حتى لا يكرر طلبات على جلسة ميتة ويحرق
+        // محاولات الدخول أثناء الانتظار، ثم أعد الاتصال مرة واحدة.
+        pollTask?.cancel(); pollTask = nil
         statusMessage = "انقطعت الجلسة، أعيد الاتصال تلقائياً…"
         reconnectTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
             guard let self, !Task.isCancelled, !self.manualDisconnect else { return }
             self.reconnectTask = nil
             self.connected = false
@@ -245,8 +248,10 @@ final class RouterViewModel: ObservableObject {
     func loadHomeVerification() async {
         guard connected, !homeVerified, !busy else { return }
         homeVerified = true
+        // لا دفعة تحقق فور الدخول تنافس أول قراءة إشارة؛ انتظر ثانيتين.
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard connected else { return }
         if let i = try? await client.deviceInfo() { info = i }
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
         guard connected else { return }
         if let sup = await client.supportedBands() {
             supportedLTE = sup.lte.sorted { $0.number < $1.number }

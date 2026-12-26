@@ -34,8 +34,10 @@ actor HuaweiClient {
 
     private lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 10
-        cfg.timeoutIntervalForResource = 20
+        cfg.timeoutIntervalForRequest = 8
+        cfg.timeoutIntervalForResource = 12
+        cfg.waitsForConnectivity = false
+        cfg.httpMaximumConnectionsPerHost = 1
         cfg.httpCookieStorage = nil
         cfg.httpShouldSetCookies = false
         cfg.httpCookieAcceptPolicy = .never
@@ -44,22 +46,25 @@ actor HuaweiClient {
     }()
 
     // MARK: - HTTP الأساسي
-    private func request(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml", refreshTokens: Bool = false) async throws -> String {
+    private func request(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml", refreshTokens: Bool = false, timeout: TimeInterval = 8, suppressToken: Bool = false) async throws -> String {
         await acquireRequest()
         do {
-            let result = try await requestLocked(path: path, method: method, body: body, contentType: contentType, refreshTokens: refreshTokens)
+            let result = try await requestLocked(path: path, method: method, body: body, contentType: contentType, refreshTokens: refreshTokens, timeout: timeout, suppressToken: suppressToken)
             releaseRequest(); return result
         } catch { releaseRequest(); throw error }
     }
-    private func requestLocked(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml", refreshTokens: Bool = false) async throws -> String {
+    private func requestLocked(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml", refreshTokens: Bool = false, timeout: TimeInterval = 8, suppressToken: Bool = false) async throws -> String {
         guard !host.isEmpty, let url = URL(string: "http://\(host)\(path)") else { throw RouterError.badHost }
         var req = URLRequest(url: url)
+        req.timeoutInterval = timeout
         req.httpMethod = method
         // دورة التوكن في H155 الحديث (4.0.0.5): POST يستهلك الأول إن وُجد
         // أكثر من واحد ويحتفظ بالأخير إن بقي واحداً فقط؛ وGET يرسل التوكن
         // الوحيد الباقي دون استهلاكه. GET بلا توكن/استهلاك الأخير كانا
         // يرجّعان 125003 (Wrong session token) وقيماً فارغة بعد الدخول.
-        if method == "POST" {
+        if suppressToken {
+            // فحص جلسة محفوظة بالكوكي وحده؛ توكن قديم محفوظ قد يرفض جلسة حية.
+        } else if method == "POST" {
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
             if tokens.count > 1 { req.setValue(tokens.removeFirst(), forHTTPHeaderField: "__requestverificationtoken") }
             else if let only = tokens.first { req.setValue(only, forHTTPHeaderField: "__requestverificationtoken") }
@@ -93,24 +98,27 @@ actor HuaweiClient {
                     if fresh.isEmpty, let header = http.value(forHTTPHeaderField: "__RequestVerificationToken") {
                         fresh = header.split(separator: "#").map(String.init).filter { !$0.isEmpty }
                     }
-                    if refreshTokens { tokens = fresh }
-                    else {
+                    if refreshTokens {
+                        // لا نمسح التوكن الحالي إن لم يرسل الراوتر بديلاً؛
+                        // إرسال authentication بلا توكن كان يسبب 125003.
+                        if !fresh.isEmpty { tokens = fresh }
+                    } else {
                         for token in fresh where !tokens.contains(token) { tokens.append(token) }
                     }
                     if tokens.count > 64 { tokens.removeFirst(tokens.count - 64) }
                 }
-                // الكوكي يُلتقط عند الدخول فقط كما في الأندرويد؛ استبداله من
-                // أي رد لاحق كان يمسح جلسة المدير ويقطع الاتصال.
-                // لا نبدّل الكوكي في SesTokInfo/challenge: جلسة التحدي مرتبطة
-                // بكوكي SesTok، وتبديله قبل authentication كان يطرد بـ125003.
-                // الالتقاط فقط من رد الدخول النهائي إن أرسل كوكي جديداً.
-                let loginPath = ["/api/user/challenge_login", "/api/user/authentication_login", "/api/user/login"].contains(path)
+                // لا نبدّل الكوكي في challenge_login أبداً: حالة التحدي مرتبطة
+                // بكوكي SesTokInfo، وتبديله قبل authentication يرفض الدخول.
+                // الالتقاط من الدخول النهائي فقط، أو SesTokInfo إن غاب من الجسم.
+                let finalLoginPath = ["/api/user/authentication_login", "/api/user/login"].contains(path)
                     && !text.contains("<error>")
-                if loginPath, let cookie = http.value(forHTTPHeaderField: "Set-Cookie"),
+                if (finalLoginPath || (path == "/api/webserver/SesTokInfo" && sessionCookie.isEmpty)),
+                   let cookie = http.value(forHTTPHeaderField: "Set-Cookie"),
                    let r = cookie.range(of: "SessionID=") {
                     let tail = cookie[r.lowerBound...]
                     sessionCookie = String(tail.split(separator: ";").first ?? tail[...])
                 }
+                if method == "POST", isLoggedIn, path != "/api/user/logout" { persistSession() }
                 if http.statusCode >= 400 { throw RouterError.http(http.statusCode) }
             }
             if let code = Self.tag("code", in: text), code != "0", text.contains("<error>") {
@@ -151,7 +159,7 @@ actor HuaweiClient {
     private func fetchSesTok() async throws {
         // الرد الفعلي: <SesInfo>SessionID=...</SesInfo><TokInfo>...</TokInfo>
         // (لا توجد خانة <SessionID>؛ قراءتها كانت تترك الجلسة بلا كوكي)
-        let xml = try await request(path: "/api/webserver/SesTokInfo")
+        let xml = try await request(path: "/api/webserver/SesTokInfo", timeout: 5, suppressToken: true)
         if let ses = Self.tag("SesInfo", in: xml), !ses.isEmpty {
             sessionCookie = ses.contains("=") ? ses : "SessionID=\(ses)"
         } else if let sid = Self.tag("SessionID", in: xml), !sid.isEmpty {
@@ -162,6 +170,43 @@ actor HuaweiClient {
             // توكن 64 حرفاً = جزآن؛ الحديث يستخدم آخر 32 للتحدي
             tokens = parts.count == 1 && parts[0].count > 32 ? [String(parts[0].suffix(32))] : parts
         }
+        guard !sessionCookie.isEmpty, !tokens.isEmpty else { throw RouterError.loginFailed }
+    }
+
+    // جلسة المدير واحدة في H155؛ إغلاق التطبيق لا ينهيها فوراً، والدخول
+    // الجديد فوقها يُرفض أو يتأخر. نحفظ الكوكي والتوكنات في Keychain فقط
+    // ونعيد استخدامها إن ثبت أنها حية وبنفس البيانات، بدل دخول جديد كل مرة.
+    private struct PersistedSession: Codable {
+        var cookie: String
+        var tokens: [String]
+        var passwordFingerprint: String
+        var savedAt: Date
+    }
+    private var sessionAccount: String { "session:\(host):\(username)" }
+    private func persistSession() {
+        guard isLoggedIn, !host.isEmpty, !sessionCookie.isEmpty, !password.isEmpty else { return }
+        let value = PersistedSession(cookie: sessionCookie, tokens: tokens,
+                                     passwordFingerprint: Crypto.sha256Hex(password), savedAt: Date())
+        if let data = try? JSONEncoder().encode(value), let text = String(data: data, encoding: .utf8) {
+            Keychain.save(value: text, account: sessionAccount)
+        }
+    }
+    private func restorePersistedSession() -> Bool {
+        guard let text = Keychain.value(account: sessionAccount),
+              let data = text.data(using: .utf8),
+              let value = try? JSONDecoder().decode(PersistedSession.self, from: data),
+              value.passwordFingerprint == Crypto.sha256Hex(password),
+              Date().timeIntervalSince(value.savedAt) < 30 * 60,
+              !value.cookie.isEmpty else {
+            Keychain.delete(account: sessionAccount)
+            return false
+        }
+        sessionCookie = value.cookie
+        tokens = value.tokens
+        return true
+    }
+    private func clearPersistedSession() {
+        if !host.isEmpty { Keychain.delete(account: sessionAccount) }
     }
 
     func connect(host: String, username: String, password: String) async throws {
@@ -200,20 +245,27 @@ actor HuaweiClient {
         self.username = user.isEmpty ? "admin" : user
         self.password = password
         guard !password.isEmpty else { throw RouterError.emptyPassword }
+        if previousHost != self.host || previousUser != self.username || previousPassword != password {
+            // لا نخلط جلسة جهاز/بيانات سابقة بالحالية، ولا نعيد استخدام جلسة
+            // بعد تغيير كلمة المرور المدخلة.
+            sessionCookie = ""; tokens = []; isLoggedIn = false
+        }
+        if sessionCookie.isEmpty { _ = restorePersistedSession() }
         // عقد جلسة واحد: نفس الجهاز والبيانات وجلسة حية = إعادة استخدام،
         // لا دخول جديد يطرد الجلسة الحالية أو يُرفض لقربه من السابق.
         if isLoggedIn, previousHost == self.host, previousUser == self.username, previousPassword == password {
             if let last = lastSuccessfulRequestAt, Date().timeIntervalSince(last) < 120 { return }
-            if await sessionStillAlive() { return }
+            if await sessionStillAlive() { persistSession(); return }
         }
-        if !sessionCookie.isEmpty, previousHost == self.host, await sessionStillAlive() {
-            isLoggedIn = true; return
+        if !sessionCookie.isEmpty, await sessionStillAlive() {
+            isLoggedIn = true
+            if tokens.isEmpty { _ = await refreshTokensInSession() }
+            persistSession()
+            return
         }
-        // H155 الحديث يرفض الدخول المتقارب؛ حد أدنى 20 ثانية بين الدخولات الكاملة
-        if let last = lastLoginAttemptAt {
-            let wait = 20 - Date().timeIntervalSince(last)
-            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-        }
+        clearPersistedSession()
+        // لا انتظار صامت 20 ثانية قبل كل دخول يدوي؛ إعادة الاستخدام أعلاه
+        // تمنع أغلب الدخولات المتقاربة، والدخول التلقائي وحده مكبوح أدناه.
         lastLoginAttemptAt = Date()
         // محاولة دخول واحدة فقط كما في النسخة الشغالة، وبدون طلب تحقق إضافي
         // بعدها يزعج الجلسة. إثبات الدخول توقيع الخادم في SCRAM، وVM لا يعرض
@@ -221,28 +273,42 @@ actor HuaweiClient {
         isLoggedIn = false
         try await loginOnce()
         isLoggedIn = true
+        persistSession()
     }
 
     /// فحص الجلسة الحالية بالكوكي نفسه دون إنشاء جلسة جديدة
     private func sessionStillAlive() async -> Bool {
         guard !sessionCookie.isEmpty,
-              let xml = try? await request(path: "/api/user/state-login") else { return false }
+              let xml = try? await request(path: "/api/user/state-login", timeout: 3, suppressToken: true) else { return false }
         return Self.tag("State", in: xml) == "0"
     }
     /// تجديد التوكنات داخل الجلسة الحية من webserver/token، بلا SesTokInfo
     /// الذي ينشئ جلسة ضيف جديدة ويمسح جلسة المدير.
     @discardableResult
     private func refreshTokensInSession() async -> Bool {
-        guard let xml = try? await request(path: "/api/webserver/token"),
+        guard let xml = try? await request(path: "/api/webserver/token", timeout: 4, suppressToken: true),
               let raw = Self.tag("token", in: xml), !raw.isEmpty else { return !tokens.isEmpty }
         let parts = raw.split(separator: "#").map(String.init).filter { !$0.isEmpty }
         let fresh = parts.count == 1 && parts[0].count > 32 ? [String(parts[0].suffix(32))] : parts
         tokens = fresh // استبدال لا إضافة: القديم أمام الطازج يسبب 125003
+        if isLoggedIn { persistSession() }
         return !tokens.isEmpty
+    }
+    /// إن كان دخول يدوي جارٍ، لا يتسلل استرداد/استطلاع بين challenge
+    /// وauthentication؛ ينتظر نتيجته ولا يكدّس دخولاً ثانياً فوقه.
+    @discardableResult
+    private func waitForLoginIfNeeded() async -> Bool {
+        guard loginInProgress else { return false }
+        await withCheckedContinuation { loginWaiters.append($0) }
+        return true
     }
     /// استرداد هادئ: إن الجلسة حية نجدّد التوكن فقط ولا ندخل من جديد؛
     /// الدخول الكامل آخر حل ومرة واحدة.
     private func recoverSession() async throws {
+        if await waitForLoginIfNeeded() {
+            if isLoggedIn { return }
+            throw lastConnectError ?? RouterError.sessionExpired("125003")
+        }
         if await sessionStillAlive() {
             isLoggedIn = true
             _ = await refreshTokensInSession()
@@ -252,9 +318,13 @@ actor HuaweiClient {
         try await reloginSilently()
     }
 
-    /// إعادة دخول صامتة عند 125003 بحد أقصى 3 مرات في دقيقتين مع تراجع:
+    /// إعادة دخول صامتة عند 125003 بحد أقصى مرتين في دقيقتين مع تراجع:
     /// تكرار الدخول نفسه كان يرسل إشارات تقطع الجلسة وتقرّب قفل المحاولات.
     private func reloginSilently() async throws {
+        if await waitForLoginIfNeeded() {
+            if isLoggedIn { return }
+            throw lastConnectError ?? RouterError.sessionExpired("125003")
+        }
         // دخول واحد فقط: طلبات متوازية بعد انقطاع WAN كانت كلها تعيد الدخول
         // فتحرق سقف المحاولات وتتصادم الجلسات فيُطرد المستخدم بـ125003.
         if reloginInProgress {
@@ -270,11 +340,11 @@ actor HuaweiClient {
         }
         let now = Date()
         reloginTimes = reloginTimes.filter { now.timeIntervalSince($0) < 120 }
-        guard reloginTimes.count < 3, !password.isEmpty, !host.isEmpty else {
+        guard reloginTimes.count < 2, !password.isEmpty, !host.isEmpty else {
             throw RouterError.sessionExpired("125003")
         }
         if let last = reloginTimes.last {
-            let wait = max(0, 2 - now.timeIntervalSince(last))
+            let wait = max(0, 5 - now.timeIntervalSince(last))
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
         }
         reloginTimes.append(Date())
@@ -313,7 +383,7 @@ actor HuaweiClient {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><username>\(Self.esc(username))</username><firstnonce>\(clientNonce)</firstnonce><mode>1</mode></request>"
         let xml: String
         do {
-            xml = try await request(path: "/api/user/challenge_login", method: "POST", body: body, refreshTokens: true)
+            xml = try await request(path: "/api/user/challenge_login", method: "POST", body: body, refreshTokens: true, timeout: 5)
         } catch RouterError.api(let code) where ["100002", "404"].contains(code) {
             return .unsupported
         } catch RouterError.http(404) {
@@ -328,7 +398,7 @@ actor HuaweiClient {
               iterations > 0, iterations <= 1_000_000,
               let salt = Crypto.data(fromHex: saltHex),
               let salted = Crypto.pbkdf2(password: password, salt: salt, iterations: iterations)
-        else { return .unsupported }
+        else { throw RouterError.invalidResponse }
         let authMessage = "\(clientNonce),\(serverNonce),\(serverNonce)"
         // المعكوس عند هواوي: المفتاح هو النص الثابت/رسالة المصادقة، والرسالة هي المشتق
         let clientKey = Crypto.hmacSHA256(key: Data("Client Key".utf8), message: salted)
@@ -341,7 +411,7 @@ actor HuaweiClient {
         let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce></request>"
         let xml2: String
         do {
-            xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2, refreshTokens: true)
+            xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2, refreshTokens: true, timeout: 5)
         } catch RouterError.api(let code) {
             return .authFailed(code)
         } catch RouterError.sessionExpired(let code) {
@@ -364,7 +434,7 @@ actor HuaweiClient {
         let shaB64 = Data(Crypto.sha256Hex(password).utf8).base64EncodedString()
         let candidate = Data(Crypto.sha256Hex(username + shaB64 + (tokens.first ?? "")).utf8).base64EncodedString()
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Username>\(Self.esc(username))</Username><Password>\(candidate)</Password><password_type>4</password_type></request>"
-        let xml = try await request(path: "/api/user/login", method: "POST", body: body, refreshTokens: true)
+        let xml = try await request(path: "/api/user/login", method: "POST", body: body, refreshTokens: true, timeout: 5)
         return xml.contains("<response>OK</response>")
     }
 
@@ -373,13 +443,15 @@ actor HuaweiClient {
                                 body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Logout>1</Logout></request>")
         isLoggedIn = false; tokens = []; sessionCookie = ""; password = ""
         lastSuccessfulRequestAt = nil
+        clearPersistedSession()
     }
 
     private func ensureSession() async throws {
         // لا طلبات أثناء الدخول: طلب بين challenge وauthentication يستهلك
         // توكناً من القائمة ويكسر حالة التحدي المرتبطة بالجلسة.
-        if loginInProgress {
-            await withCheckedContinuation { loginWaiters.append($0) }
+        if await waitForLoginIfNeeded(), !isLoggedIn {
+            // الدخول الذي انتظرناه فشل؛ لا نبدأ دخولاً ثانياً فوراً فوقه.
+            throw lastConnectError ?? RouterError.sessionExpired("125003")
         }
         if !isLoggedIn { try await reloginSilently() }
     }
@@ -387,6 +459,10 @@ actor HuaweiClient {
         try await ensureSession()
         do { return try await request(path: path) }
         catch RouterError.sessionExpired(_) {
+            if await waitForLoginIfNeeded() {
+                guard isLoggedIn else { throw lastConnectError ?? RouterError.sessionExpired("125003") }
+                return try await request(path: path)
+            }
             try await recoverSession()
             return try await request(path: path)
         }
@@ -401,6 +477,10 @@ actor HuaweiClient {
         }
         do { return try await request(path: path, method: "POST", body: body, contentType: contentType) }
         catch RouterError.sessionExpired(_) {
+            if await waitForLoginIfNeeded() {
+                guard isLoggedIn else { throw lastConnectError ?? RouterError.sessionExpired("125003") }
+                return try await request(path: path, method: "POST", body: body, contentType: contentType)
+            }
             try await recoverSession()
             return try await request(path: path, method: "POST", body: body, contentType: contentType)
         }
