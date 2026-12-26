@@ -44,22 +44,27 @@ actor HuaweiClient {
     }()
 
     // MARK: - HTTP الأساسي
-    private func request(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml") async throws -> String {
+    private func request(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml", refreshTokens: Bool = false) async throws -> String {
         await acquireRequest()
         do {
-            let result = try await requestLocked(path: path, method: method, body: body, contentType: contentType)
+            let result = try await requestLocked(path: path, method: method, body: body, contentType: contentType, refreshTokens: refreshTokens)
             releaseRequest(); return result
         } catch { releaseRequest(); throw error }
     }
-    private func requestLocked(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml") async throws -> String {
+    private func requestLocked(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml", refreshTokens: Bool = false) async throws -> String {
         guard !host.isEmpty, let url = URL(string: "http://\(host)\(path)") else { throw RouterError.badHost }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        // مثل HuaweiAPI في الأندرويد: GET بالكوكي فقط، وPOST بالكوكي وتوكن
-        // واحد يُحذف من أول القائمة (GetTokenAndRemove) وContent-Type application/xml.
+        // دورة التوكن في H155 الحديث (4.0.0.5): POST يستهلك الأول إن وُجد
+        // أكثر من واحد ويحتفظ بالأخير إن بقي واحداً فقط؛ وGET يرسل التوكن
+        // الوحيد الباقي دون استهلاكه. GET بلا توكن/استهلاك الأخير كانا
+        // يرجّعان 125003 (Wrong session token) وقيماً فارغة بعد الدخول.
         if method == "POST" {
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
-            if !tokens.isEmpty { req.setValue(tokens.removeFirst(), forHTTPHeaderField: "__requestverificationtoken") }
+            if tokens.count > 1 { req.setValue(tokens.removeFirst(), forHTTPHeaderField: "__requestverificationtoken") }
+            else if let only = tokens.first { req.setValue(only, forHTTPHeaderField: "__requestverificationtoken") }
+        } else if tokens.count == 1, let only = tokens.first {
+            req.setValue(only, forHTTPHeaderField: "__requestverificationtoken")
         }
         if !sessionCookie.isEmpty { req.setValue(sessionCookie, forHTTPHeaderField: "Cookie") }
         req.setValue("http://\(host)/html/index.html", forHTTPHeaderField: "Referer")
@@ -72,29 +77,34 @@ actor HuaweiClient {
             let (data, response) = try await session.data(for: req)
             let text = String(data: data, encoding: .utf8) ?? ""
             if let http = response as? HTTPURLResponse {
-                // الأندرويد: قيمة الهيدر الواحدة تحمل عدة توكنات مفصولة بـ#،
-                // تُفك وتُضاف للقائمة عند نجاح POST فقط. إرسال القيمة كاملة
-                // كتوكن واحد كان سبب 125003 في الطلب التالي.
-                // الحديث يرجّع التوكنات في Tokenone/Tokentwo أحياناً بدل
-                // الهيدر العادي؛ تجاهلها كان يفرّغ القائمة بعد الدخول،
-                // فأول خدمة تعيد الدخول بسرعة ويُطرد المستخدم. نلتقط الكل
-                // من أي رد، مفصولاً بـ# وبدون تكرار، FIFO.
-                for name in ["__RequestVerificationTokenone", "__RequestVerificationTokentwo",
-                             "__RequestVerificationToken"] {
-                    if let header = http.value(forHTTPHeaderField: name) {
-                        for token in header.split(separator: "#").map(String.init)
-                        where !token.isEmpty && !tokens.contains(token) {
-                            tokens.append(token)
+                // توكنات الرد من POST فقط: Tokenone ثم Tokentwo، أو الهيدر
+                // العادي إن غابا (لا الثلاثة معاً). عند الدخول (refreshTokens)
+                // تُمسح القائمة القديمة أولاً؛ تراكم توكنات SesTok/challenge
+                // القديمة أمام الطازجة كان يجعل أول طلب بعد الدخول يرسل
+                // توكناً ميتاً فيُرفض بـ125003. القيمة قد تحمل عدة توكنات
+                // مفصولة بـ# فتُفك FIFO.
+                if method == "POST" {
+                    var fresh: [String] = []
+                    for name in ["__RequestVerificationTokenone", "__RequestVerificationTokentwo"] {
+                        if let header = http.value(forHTTPHeaderField: name) {
+                            fresh += header.split(separator: "#").map(String.init).filter { !$0.isEmpty }
                         }
                     }
+                    if fresh.isEmpty, let header = http.value(forHTTPHeaderField: "__RequestVerificationToken") {
+                        fresh = header.split(separator: "#").map(String.init).filter { !$0.isEmpty }
+                    }
+                    if refreshTokens { tokens = fresh }
+                    else {
+                        for token in fresh where !tokens.contains(token) { tokens.append(token) }
+                    }
+                    if tokens.count > 64 { tokens.removeFirst(tokens.count - 64) }
                 }
-                if tokens.count > 64 { tokens.removeFirst(tokens.count - 64) }
                 // الكوكي يُلتقط عند الدخول فقط كما في الأندرويد؛ استبداله من
                 // أي رد لاحق كان يمسح جلسة المدير ويقطع الاتصال.
                 // لا نبدّل الكوكي في SesTokInfo/challenge: جلسة التحدي مرتبطة
                 // بكوكي SesTok، وتبديله قبل authentication كان يطرد بـ125003.
                 // الالتقاط فقط من رد الدخول النهائي إن أرسل كوكي جديداً.
-                let loginPath = ["/api/user/authentication_login", "/api/user/login"].contains(path)
+                let loginPath = ["/api/user/challenge_login", "/api/user/authentication_login", "/api/user/login"].contains(path)
                     && !text.contains("<error>")
                 if loginPath, let cookie = http.value(forHTTPHeaderField: "Set-Cookie"),
                    let r = cookie.range(of: "SessionID=") {
@@ -227,7 +237,7 @@ actor HuaweiClient {
               let raw = Self.tag("token", in: xml), !raw.isEmpty else { return !tokens.isEmpty }
         let parts = raw.split(separator: "#").map(String.init).filter { !$0.isEmpty }
         let fresh = parts.count == 1 && parts[0].count > 32 ? [String(parts[0].suffix(32))] : parts
-        for token in fresh where !tokens.contains(token) { tokens.append(token) }
+        tokens = fresh // استبدال لا إضافة: القديم أمام الطازج يسبب 125003
         return !tokens.isEmpty
     }
     /// استرداد هادئ: إن الجلسة حية نجدّد التوكن فقط ولا ندخل من جديد؛
@@ -303,7 +313,7 @@ actor HuaweiClient {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><username>\(Self.esc(username))</username><firstnonce>\(clientNonce)</firstnonce><mode>1</mode></request>"
         let xml: String
         do {
-            xml = try await request(path: "/api/user/challenge_login", method: "POST", body: body)
+            xml = try await request(path: "/api/user/challenge_login", method: "POST", body: body, refreshTokens: true)
         } catch RouterError.api(let code) where ["100002", "404"].contains(code) {
             return .unsupported
         } catch RouterError.http(404) {
@@ -331,7 +341,7 @@ actor HuaweiClient {
         let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce></request>"
         let xml2: String
         do {
-            xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2)
+            xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2, refreshTokens: true)
         } catch RouterError.api(let code) {
             return .authFailed(code)
         } catch RouterError.sessionExpired(let code) {
@@ -351,10 +361,10 @@ actor HuaweiClient {
     /// الطريقة القديمة password_type=4 بصيغتها المعروفة فقط، محاولة واحدة
     /// (تكديس صيغ خاطئة كان يقرّب قفل المحاولات، والحساب بتوكن قديم كان يفشل دائماً)
     private func legacyLogin() async throws -> Bool {
-        let shaB64 = Crypto.sha256(Data(password.utf8)).base64EncodedString()
+        let shaB64 = Data(Crypto.sha256Hex(password).utf8).base64EncodedString()
         let candidate = Data(Crypto.sha256Hex(username + shaB64 + (tokens.first ?? "")).utf8).base64EncodedString()
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Username>\(Self.esc(username))</Username><Password>\(candidate)</Password><password_type>4</password_type></request>"
-        let xml = try await request(path: "/api/user/login", method: "POST", body: body)
+        let xml = try await request(path: "/api/user/login", method: "POST", body: body, refreshTokens: true)
         return xml.contains("<response>OK</response>")
     }
 
