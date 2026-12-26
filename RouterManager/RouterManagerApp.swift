@@ -19,7 +19,7 @@ struct ContentView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Image("Bg\(tab)").resizable().scaledToFill().ignoresSafeArea()
-                .overlay(Color.black.opacity(0.55)).ignoresSafeArea()
+                .overlay(Color.black.opacity(0.74)).ignoresSafeArea()
             Group {
                 switch tab {
                 case 0: HomeView()
@@ -29,7 +29,7 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.bottom, 52)
+            .padding(.bottom, 78)
             VStack(spacing: 8) {
                 if !vm.toast.isEmpty { toastView }
                 floatingBar
@@ -39,16 +39,17 @@ struct ContentView: View {
     }
     private var toastView: some View {
         HStack(spacing: 10) {
-            Image(systemName: "checkmark").font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Theme.green)
+            Image(systemName: vm.toast.contains("خطأ") ? "xmark" : "checkmark").font(.system(size: 15, weight: .bold))
+                .foregroundStyle(vm.toast.contains("خطأ") ? Theme.red : Theme.green)
                 .frame(width: 38, height: 38)
-                .background(Theme.green.opacity(0.16))
+                .background((vm.toast.contains("خطأ") ? Theme.red : Theme.green).opacity(0.16))
                 .clipShape(RoundedRectangle(cornerRadius: 11))
             Text(vm.toast).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Rectangle().fill(Theme.green).frame(width: 4)
+            Rectangle().fill(vm.toast.contains("خطأ") ? Theme.red : Theme.green).frame(width: 4, height: 38)
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 54)
         .background(Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.97))
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.14)))

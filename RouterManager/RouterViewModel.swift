@@ -55,6 +55,9 @@ final class RouterViewModel: ObservableObject {
 
     let client = HuaweiClient()
     private var pollTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var manualDisconnect = false
+    private var connecting = false
     private var refreshing = false
     private(set) var didAutoConnect = false
     private let defaults = UserDefaults.standard
@@ -141,7 +144,12 @@ final class RouterViewModel: ObservableObject {
     func password(for device: RouterDevice) -> String { Keychain.password(for: device.id) ?? "" }
 
     func connect(passwordOverride: String? = nil) async {
-        guard !busy, let device = selected else { return }
+        guard !busy, !connecting, let device = selected else { return }
+        manualDisconnect = false
+        if connected, passwordOverride == nil {
+            await refreshSignal(); return // جلسة حية: تحديث فقط، لا دخول جديد يطردها
+        }
+        connecting = true; defer { connecting = false }
         let password = passwordOverride ?? Keychain.password(for: device.id) ?? ""
         pollTask?.cancel(); pollTask = nil // لا استطلاع ينافس الدخول على الجلسة
         busy = true; connected = false; statusMessage = "جارٍ الاتصال بـ \(device.host)…"
@@ -167,6 +175,8 @@ final class RouterViewModel: ObservableObject {
         await connect()
     }
     func disconnect() async {
+        manualDisconnect = true
+        reconnectTask?.cancel(); reconnectTask = nil
         pollTask?.cancel(); pollTask = nil
         await client.disconnect()
         connected = false; homeVerified = false; statusMessage = "غير متصل"
@@ -175,7 +185,7 @@ final class RouterViewModel: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                let secs = max(10, self?.refreshSeconds ?? 10) // هادي: طلب إشارة واحد كل 10 ثوانٍ كحد أدنى، لا إشارات تقطع الجلسة
+                let secs = max(3, self?.refreshSeconds ?? 3) // تحديث حي كل 3 ثوانٍ بطلب إشارة واحد متسلسل
                 try? await Task.sleep(nanoseconds: UInt64(secs) * 1_000_000_000)
                 guard let self, self.connected else { return }
                 await self.refreshSignal()
@@ -198,13 +208,25 @@ final class RouterViewModel: ObservableObject {
             }
         } catch let e as RouterError {
             // العميل حاول إعادة الدخول صامتاً وفشل؛ نعرض الخطأ برمزه ولا ندّعي الاتصال
-            if case .sessionExpired = e {
-                pollTask?.cancel(); pollTask = nil; connected = false
+            if case .sessionExpired = e, !manualDisconnect {
+                // لا طرد فوري من الواجهة: إعادة اتصال واحدة بعد مهلة آمنة
+                scheduleReconnect()
             }
             statusMessage = e.localizedDescription
             return
         } catch { }
         // لا طلب حركة مع كل استطلاع؛ الإشارة طلب واحد فقط
+    }
+    private func scheduleReconnect() {
+        guard reconnectTask == nil, !manualDisconnect else { return }
+        statusMessage = "انقطعت الجلسة، أعيد الاتصال تلقائياً…"
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard let self, !Task.isCancelled, !self.manualDisconnect else { return }
+            self.reconnectTask = nil
+            self.connected = false
+            await self.connect()
+        }
     }
     func appendSample(_ s: SignalInfo) {
         signalSamples.append(SignalSample(signal: s))
@@ -249,6 +271,14 @@ final class RouterViewModel: ObservableObject {
     private func refreshCellsInternal() async {
         if let c = try? await client.neighborCells() {
             cells = c
+            if let sec = c.first(where: { $0.isSecondary && $0.type == "4G" }) {
+                signal.secPci = sec.pci; signal.secRsrp = sec.rsrp; signal.secRsrq = sec.rsrq
+                signal.secSinr = sec.sinr; signal.secRssi = sec.rssi
+            }
+            if let sec = c.first(where: { $0.isSecondary && $0.type == "5G" }) {
+                signal.nrSecPci = sec.pci; signal.nrSecRsrp = sec.rsrp; signal.nrSecRsrq = sec.rsrq
+                signal.nrSecSinr = sec.sinr; signal.nrSecRssi = sec.rssi
+            }
             for cell in c where !cellLog.contains(where: { $0.pci == cell.pci && $0.earfcn == cell.earfcn }) {
                 cellLog.insert(cell, at: 0)
             }
@@ -293,7 +323,7 @@ final class RouterViewModel: ObservableObject {
         selectedLTE = Set(backup.selectedLTE.map { BandOption(number: $0, isNR: false) })
         selectedNR = Set(backup.selectedNR.map { BandOption(number: $0, isNR: true) })
         displayMode = DisplayMode(rawValue: backup.displayMode) ?? .gauges
-        autoConnect = backup.autoConnect; refreshSeconds = max(10, backup.refreshSeconds)
+        autoConnect = backup.autoConnect; refreshSeconds = max(3, backup.refreshSeconds)
         persist(); return true
     }
     func run(_ label: String, _ work: @escaping () async throws -> String) async {

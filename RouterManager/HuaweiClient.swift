@@ -19,6 +19,8 @@ actor HuaweiClient {
     private var reloginTimes: [Date] = []
     private var reloginInProgress = false
     private var reloginWaiters: [CheckedContinuation<Void, Never>] = []
+    private var lastLoginAttemptAt: Date?
+    private var lastSuccessfulRequestAt: Date?
     private var requestBusy = false
     private var requestWaiters: [CheckedContinuation<Void, Never>] = []
     private func acquireRequest() async {
@@ -42,25 +44,29 @@ actor HuaweiClient {
     }()
 
     // MARK: - HTTP الأساسي
-    private func request(path: String, method: String = "GET", body: String? = nil) async throws -> String {
+    private func request(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml") async throws -> String {
         await acquireRequest()
         do {
-            let result = try await requestLocked(path: path, method: method, body: body)
+            let result = try await requestLocked(path: path, method: method, body: body, contentType: contentType)
             releaseRequest(); return result
         } catch { releaseRequest(); throw error }
     }
-    private func requestLocked(path: String, method: String = "GET", body: String? = nil) async throws -> String {
+    private func requestLocked(path: String, method: String = "GET", body: String? = nil, contentType: String = "application/xml") async throws -> String {
         guard !host.isEmpty, let url = URL(string: "http://\(host)\(path)") else { throw RouterError.badHost }
         var req = URLRequest(url: url)
         req.httpMethod = method
         // مثل HuaweiAPI في الأندرويد: GET بالكوكي فقط، وPOST بالكوكي وتوكن
         // واحد يُحذف من أول القائمة (GetTokenAndRemove) وContent-Type application/xml.
         if method == "POST" {
-            req.setValue("application/xml", forHTTPHeaderField: "Content-Type")
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
             if !tokens.isEmpty { req.setValue(tokens.removeFirst(), forHTTPHeaderField: "__requestverificationtoken") }
         }
         if !sessionCookie.isEmpty { req.setValue(sessionCookie, forHTTPHeaderField: "Cookie") }
         req.setValue("http://\(host)/html/index.html", forHTTPHeaderField: "Referer")
+        req.setValue("http://\(host)", forHTTPHeaderField: "Origin")
+        req.setValue("Broswer", forHTTPHeaderField: "_ResponseSource")
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("*/*", forHTTPHeaderField: "Accept")
         if let body { req.httpBody = Data(body.utf8) }
         do {
             let (data, response) = try await session.data(for: req)
@@ -69,10 +75,20 @@ actor HuaweiClient {
                 // الأندرويد: قيمة الهيدر الواحدة تحمل عدة توكنات مفصولة بـ#،
                 // تُفك وتُضاف للقائمة عند نجاح POST فقط. إرسال القيمة كاملة
                 // كتوكن واحد كان سبب 125003 في الطلب التالي.
-                if method == "POST",
-                   let header = http.value(forHTTPHeaderField: "__RequestVerificationToken") {
-                    tokens.append(contentsOf: header.split(separator: "#").map(String.init).filter { !$0.isEmpty })
+                // الحديث يرجّع التوكنات في Tokenone/Tokentwo أحياناً بدل
+                // الهيدر العادي؛ تجاهلها كان يفرّغ القائمة بعد الدخول،
+                // فأول خدمة تعيد الدخول بسرعة ويُطرد المستخدم. نلتقط الكل
+                // من أي رد، مفصولاً بـ# وبدون تكرار، FIFO.
+                for name in ["__RequestVerificationTokenone", "__RequestVerificationTokentwo",
+                             "__RequestVerificationToken"] {
+                    if let header = http.value(forHTTPHeaderField: name) {
+                        for token in header.split(separator: "#").map(String.init)
+                        where !token.isEmpty && !tokens.contains(token) {
+                            tokens.append(token)
+                        }
+                    }
                 }
+                if tokens.count > 64 { tokens.removeFirst(tokens.count - 64) }
                 // الكوكي يُلتقط عند الدخول فقط كما في الأندرويد؛ استبداله من
                 // أي رد لاحق كان يمسح جلسة المدير ويقطع الاتصال.
                 // لا نبدّل الكوكي في SesTokInfo/challenge: جلسة التحدي مرتبطة
@@ -93,6 +109,7 @@ actor HuaweiClient {
                 }
                 throw RouterError.api(code)
             }
+            lastSuccessfulRequestAt = Date()
             return text
         } catch let e as RouterError { throw e }
         catch let e as URLError where e.code == .timedOut { throw RouterError.timeout }
@@ -130,7 +147,11 @@ actor HuaweiClient {
         } else if let sid = Self.tag("SessionID", in: xml), !sid.isEmpty {
             sessionCookie = "SessionID=\(sid)"
         }
-        if let tok = Self.tag("TokInfo", in: xml), !tok.isEmpty { tokens = tok.split(separator: "#").map(String.init) }
+        if let tok = Self.tag("TokInfo", in: xml), !tok.isEmpty {
+            let parts = tok.split(separator: "#").map(String.init).filter { !$0.isEmpty }
+            // توكن 64 حرفاً = جزآن؛ الحديث يستخدم آخر 32 للتحدي
+            tokens = parts.count == 1 && parts[0].count > 32 ? [String(parts[0].suffix(32))] : parts
+        }
     }
 
     func connect(host: String, username: String, password: String) async throws {
@@ -159,6 +180,9 @@ actor HuaweiClient {
     }
 
     private func performConnect(host: String, username: String, password: String) async throws {
+        let previousHost = self.host
+        let previousUser = self.username
+        let previousPassword = self.password
         self.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: "")
             .components(separatedBy: "/").first ?? ""
@@ -166,12 +190,56 @@ actor HuaweiClient {
         self.username = user.isEmpty ? "admin" : user
         self.password = password
         guard !password.isEmpty else { throw RouterError.emptyPassword }
+        // عقد جلسة واحد: نفس الجهاز والبيانات وجلسة حية = إعادة استخدام،
+        // لا دخول جديد يطرد الجلسة الحالية أو يُرفض لقربه من السابق.
+        if isLoggedIn, previousHost == self.host, previousUser == self.username, previousPassword == password {
+            if let last = lastSuccessfulRequestAt, Date().timeIntervalSince(last) < 120 { return }
+            if await sessionStillAlive() { return }
+        }
+        if !sessionCookie.isEmpty, previousHost == self.host, await sessionStillAlive() {
+            isLoggedIn = true; return
+        }
+        // H155 الحديث يرفض الدخول المتقارب؛ حد أدنى 20 ثانية بين الدخولات الكاملة
+        if let last = lastLoginAttemptAt {
+            let wait = 20 - Date().timeIntervalSince(last)
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        }
+        lastLoginAttemptAt = Date()
         // محاولة دخول واحدة فقط كما في النسخة الشغالة، وبدون طلب تحقق إضافي
         // بعدها يزعج الجلسة. إثبات الدخول توقيع الخادم في SCRAM، وVM لا يعرض
         // «متصل» إلا بعد قراءة إشارة فعلية واحدة؛ إن فشلت يظهر الخطأ برمزه.
         isLoggedIn = false
         try await loginOnce()
         isLoggedIn = true
+    }
+
+    /// فحص الجلسة الحالية بالكوكي نفسه دون إنشاء جلسة جديدة
+    private func sessionStillAlive() async -> Bool {
+        guard !sessionCookie.isEmpty,
+              let xml = try? await request(path: "/api/user/state-login") else { return false }
+        return Self.tag("State", in: xml) == "0"
+    }
+    /// تجديد التوكنات داخل الجلسة الحية من webserver/token، بلا SesTokInfo
+    /// الذي ينشئ جلسة ضيف جديدة ويمسح جلسة المدير.
+    @discardableResult
+    private func refreshTokensInSession() async -> Bool {
+        guard let xml = try? await request(path: "/api/webserver/token"),
+              let raw = Self.tag("token", in: xml), !raw.isEmpty else { return !tokens.isEmpty }
+        let parts = raw.split(separator: "#").map(String.init).filter { !$0.isEmpty }
+        let fresh = parts.count == 1 && parts[0].count > 32 ? [String(parts[0].suffix(32))] : parts
+        for token in fresh where !tokens.contains(token) { tokens.append(token) }
+        return !tokens.isEmpty
+    }
+    /// استرداد هادئ: إن الجلسة حية نجدّد التوكن فقط ولا ندخل من جديد؛
+    /// الدخول الكامل آخر حل ومرة واحدة.
+    private func recoverSession() async throws {
+        if await sessionStillAlive() {
+            isLoggedIn = true
+            _ = await refreshTokensInSession()
+            return
+        }
+        isLoggedIn = false
+        try await reloginSilently()
     }
 
     /// إعادة دخول صامتة عند 125003 بحد أقصى 3 مرات في دقيقتين مع تراجع:
@@ -208,6 +276,7 @@ actor HuaweiClient {
         try await fetchSesTok()
         switch try await scramLogin() {
         case .success:
+            if tokens.isEmpty { _ = await refreshTokensInSession() }
             return
         case .unsupported:
             break // إصدار قديم لا يعرف challenge_login: جرّب الطريقة القديمة
@@ -217,7 +286,10 @@ actor HuaweiClient {
         }
         tokens = []; sessionCookie = ""
         try await fetchSesTok()
-        if try await legacyLogin() { return }
+        if try await legacyLogin() {
+            if tokens.isEmpty { _ = await refreshTokensInSession() }
+            return
+        }
         throw RouterError.loginFailed
     }
 
@@ -290,6 +362,7 @@ actor HuaweiClient {
         _ = try? await request(path: "/api/user/logout", method: "POST",
                                 body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Logout>1</Logout></request>")
         isLoggedIn = false; tokens = []; sessionCookie = ""; password = ""
+        lastSuccessfulRequestAt = nil
     }
 
     private func ensureSession() async throws {
@@ -304,20 +377,22 @@ actor HuaweiClient {
         try await ensureSession()
         do { return try await request(path: path) }
         catch RouterError.sessionExpired(_) {
-            // 125003: إعادة دخول صامتة وإعادة الطلب مرة واحدة، بدون إزعاج المستخدم
-            try await reloginSilently()
+            try await recoverSession()
             return try await request(path: path)
         }
     }
-    func post(_ path: String, _ body: String) async throws -> String {
+    func post(_ path: String, _ body: String, contentType: String = "application/xml") async throws -> String {
         try await ensureSession()
         // لا SesTokInfo بعد الدخول أبداً: ينشئ جلسة جديدة ويمسح جلسة المدير.
         // إن فرغت قائمة التوكنات نعيد الدخول كما في الأندرويد.
-        if tokens.isEmpty { try await reloginSilently() }
-        do { return try await request(path: path, method: "POST", body: body) }
+        if tokens.isEmpty {
+            // لا دخول جديد لمجرد فراغ التوكن: جدّده داخل الجلسة الحية أولاً
+            if !(await refreshTokensInSession()) { try await recoverSession() }
+        }
+        do { return try await request(path: path, method: "POST", body: body, contentType: contentType) }
         catch RouterError.sessionExpired(_) {
-            try await reloginSilently()
-            return try await request(path: path, method: "POST", body: body)
+            try await recoverSession()
+            return try await request(path: path, method: "POST", body: body, contentType: contentType)
         }
     }
 
@@ -367,6 +442,12 @@ actor HuaweiClient {
         s.nrBw = Self.tag("nrbandwidth", in: xml) ?? Self.tag("nr5g_bandwidth", in: xml)
             ?? Self.tag("nr_dlbandwidth", in: xml) ?? ""
         s.cellId = Self.tag("cell_id", in: xml) ?? ""
+        s.secRsrp = num("secrsrp", in: xml) ?? num("seccellrsrp", in: xml)
+        s.secRsrq = num("secrsrq", in: xml); s.secSinr = num("secsinr", in: xml)
+        s.secRssi = num("secrssi", in: xml)
+        s.nrSecRsrp = num("nrsecrsrp", in: xml) ?? num("nrsccrsrp", in: xml)
+        s.nrSecRsrq = num("nrsecrsrq", in: xml); s.nrSecSinr = num("nrsecsinr", in: xml)
+        s.nrSecRssi = num("nrsecrssi", in: xml)
 
         // الأساسي/الثانوي لكل 4G و5G من نص band المركّب نفسه
         let rawBand = Self.tag("band", in: xml) ?? ""
@@ -899,8 +980,15 @@ extension HuaweiClient {
     /// GameTurbo / HiGame: مسار الأندرويد المفكوك، POST واحد فقط
     /// (تجربة مسارات مخمّنة بعدة POST كانت تستهلك التوكنات وتطرد الجلسة)
     func setGameTurbo(_ on: Bool) async throws {
-        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><HiGameStatus>\(on ? 1 : 0)</HiGameStatus></request>"
-        _ = try await post("/api/hilink/higamecontrol", body)
+        // الأندرويد المفكوك: JSON لا XML، وXML بـHiGameStatus كان يرجع 100006 (خطأ باراميتر)
+        let body = "{\"data\":{\"HiGameControlEnable\":\(on ? 1 : 0)}}"
+        let text = try await post("/api/hilink/higamecontrol", body, contentType: "application/json")
+        if text.contains("\"errcode\":0") || text.contains("\"errcode\": 0") { return }
+        if let r = text.range(of: "\"errcode\":") {
+            let code = text[r.upperBound...].prefix { $0.isNumber }
+            if !code.isEmpty { throw RouterError.api(String(code)) }
+        }
+        throw RouterError.api("100006")
     }
     /// إعادة تعيين الإعدادات (ليست إعادة ضبط مصنع كاملة إلا إن أكدها الجهاز)
     func resetSettings() async throws {
@@ -940,9 +1028,14 @@ extension HuaweiClient {
         return (manual, values.primary, values.secondary)
     }
     func gameTurboStatus() async -> Bool? {
-        guard let xml = try? await get("/api/hilink/higame") else { return nil }
-        for tag in ["HiGameStatus", "GameMode", "Status"] {
-            if let v = Self.tag(tag, in: xml) { return v == "1" }
+        guard let text = try? await get("/api/hilink/higame") else { return nil }
+        // الرد JSON فيه HiGameControlEnable كما في الأندرويد المفكوك
+        if let r = text.range(of: "\"HiGameControlEnable\"") {
+            let tail = text[r.upperBound...].drop { !$0.isNumber }
+            if let first = tail.first { return first != "0" }
+        }
+        for tag in ["HiGameControlEnable", "HiGameStatus", "GameMode", "Status"] {
+            if let v = Self.tag(tag, in: text) { return v == "1" }
         }
         return nil
     }

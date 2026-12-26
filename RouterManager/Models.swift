@@ -18,6 +18,8 @@ struct SignalInfo: Equatable {
     // الثانوي مستخرج من نص band المركّب ومن seccellinfo
     var secBand: String = ""; var secPci: String = ""; var secEarfcn: String = ""; var secBw: String = ""
     var nrSecBand: String = ""; var nrSecPci: String = ""; var nrSecEarfcn: String = ""; var nrSecBw: String = ""
+    var secRsrp: Double?; var secRsrq: Double?; var secSinr: Double?; var secRssi: Double?
+    var nrSecRsrp: Double?; var nrSecRsrq: Double?; var nrSecSinr: Double?; var nrSecRssi: Double?
     var cellId: String = ""; var networkType: String = ""
     var score: Int {
         var s = 0.0; var n = 0.0
@@ -145,6 +147,7 @@ enum RouterError: LocalizedError {
             case "108007", "108009": return "تسجيل الدخول مقفل مؤقتاً من كثرة المحاولات (\(m)). انتظر قليلاً ثم حاول مرة واحدة."
             case "108002": return "اسم المستخدم غير صحيح (108002)، غالباً admin."
             case "100003": return "الراوتر رفض الجلسة: لم يتم تسجيل الدخول فعلياً (100003). تأكد أنك على واي فاي المودم، وأغلق صفحة الراوتر المفتوحة في المتصفح، ثم حاول مرة واحدة."
+            case "100006": return "المودم رفض باراميتر الطلب (100006): الخدمة غير مدعومة بهذه الصيغة في إصدار جهازك، ولم يتغير شيء."
             case "125001", "125002", "125003": return "انتهت جلسة الراوتر أو رُفضت (\(m)). أعد الاتصال مرة واحدة، ولا تكرر بسرعة حتى لا تُقفل المحاولات."
             case "DNS": return "المودم لم يثبّت DNS الجديد عند إعادة القراءة؛ لم يُعلن نجاح وهمي."
             case "APN": return "المودم لم يبدّل ملف APN الافتراضي عند التحقق."
