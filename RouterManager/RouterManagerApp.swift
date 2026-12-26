@@ -17,6 +17,8 @@ struct ContentView: View {
     @State private var tab = 0
     var body: some View {
         ZStack(alignment: .bottom) {
+            Image("Bg\(tab)").resizable().scaledToFill().ignoresSafeArea()
+                .overlay(Color.black.opacity(0.55)).ignoresSafeArea()
             Group {
                 switch tab {
                 case 0: HomeView()

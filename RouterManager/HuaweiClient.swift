@@ -4,7 +4,8 @@ import Foundation
 /// يعمل فقط والجوال على شبكة الراوتر نفسه. لا يغيّر IMEI أبداً.
 actor HuaweiClient {
     private var host: String = ""
-    private var token: String = ""
+    // مثل الأندرويد GetTokenAndRemove: قائمة توكنات، تُستهلك واحدة من أولها لكل POST
+    private var tokens: [String] = []
     private var sessionCookie: String = ""
     private(set) var isLoggedIn = false
     private var username = "admin"
@@ -48,36 +49,36 @@ actor HuaweiClient {
         guard !host.isEmpty, let url = URL(string: "http://\(host)\(path)") else { throw RouterError.badHost }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
-        req.setValue("http://\(host)/html/index.html", forHTTPHeaderField: "Referer")
-        req.setValue("http://\(host)", forHTTPHeaderField: "Origin")
-        req.setValue("application/xml, text/xml, */*", forHTTPHeaderField: "Accept")
-        // التوكن أحادي الاستخدام ويُرسل مع طلبات الكتابة فقط كما في EzCtrl؛
-        // إرساله مع كل استطلاع GET كان يستهلكه فترد القراءة التالية بـ125003 ويقطع.
-        // قراءات GET تعتمد على كوكي الجلسة وحده.
-        if method == "POST", !token.isEmpty { req.setValue(token, forHTTPHeaderField: "__RequestVerificationToken") }
+        // مثل HuaweiAPI في الأندرويد: GET بالكوكي فقط، وPOST بالكوكي وتوكن
+        // واحد يُحذف من أول القائمة (GetTokenAndRemove) وContent-Type application/xml.
+        if method == "POST" {
+            req.setValue("application/xml", forHTTPHeaderField: "Content-Type")
+            if !tokens.isEmpty { req.setValue(tokens.removeFirst(), forHTTPHeaderField: "__requestverificationtoken") }
+        }
         if !sessionCookie.isEmpty { req.setValue(sessionCookie, forHTTPHeaderField: "Cookie") }
         if let body { req.httpBody = Data(body.utf8) }
         do {
             let (data, response) = try await session.data(for: req)
+            let text = String(data: data, encoding: .utf8) ?? ""
             if let http = response as? HTTPURLResponse {
-                // التوكن يدوّر مع الردود؛ بعض إصدارات هواوي ترسله في
-                // __RequestVerificationTokenone/two بدل الاسم الأساسي،
-                // وتجاهلها كان يترك توكناً مستهلكاً يُعاد إرساله فيفشل بـ125003
-                let rotated = http.value(forHTTPHeaderField: "__RequestVerificationToken")
-                    ?? http.value(forHTTPHeaderField: "__RequestVerificationTokenone")
-                    ?? http.value(forHTTPHeaderField: "__RequestVerificationTokentwo")
-                if let rotated, !rotated.isEmpty { token = rotated }
-                else if method == "POST" { token = "" } // مستهلك ولم يدوّر: يُجلب طازج قبل الكتابة التالية
-                if let cookie = http.value(forHTTPHeaderField: "Set-Cookie"),
+                // الأندرويد: قيمة الهيدر الواحدة تحمل عدة توكنات مفصولة بـ#،
+                // تُفك وتُضاف للقائمة عند نجاح POST فقط. إرسال القيمة كاملة
+                // كتوكن واحد كان سبب 125003 في الطلب التالي.
+                if method == "POST", !text.contains("<error>"),
+                   let header = http.value(forHTTPHeaderField: "__RequestVerificationToken") {
+                    tokens.append(contentsOf: header.split(separator: "#").map(String.init).filter { !$0.isEmpty })
+                }
+                // الكوكي يُلتقط عند الدخول فقط كما في الأندرويد؛ استبداله من
+                // أي رد لاحق كان يمسح جلسة المدير ويقطع الاتصال.
+                let loginPath = ["/api/webserver/SesTokInfo", "/api/user/challenge_login",
+                                 "/api/user/authentication_login", "/api/user/login"].contains(path)
+                if loginPath, let cookie = http.value(forHTTPHeaderField: "Set-Cookie"),
                    let r = cookie.range(of: "SessionID=") {
                     let tail = cookie[r.lowerBound...]
                     sessionCookie = String(tail.split(separator: ";").first ?? tail[...])
                 }
                 if http.statusCode >= 400 { throw RouterError.http(http.statusCode) }
             }
-            let text = String(data: data, encoding: .utf8) ?? ""
             if let code = Self.tag("code", in: text), code != "0", text.contains("<error>") {
                 if ["100003", "125001", "125002", "125003"].contains(code) {
                     isLoggedIn = false; throw RouterError.sessionExpired(code)
@@ -116,7 +117,7 @@ actor HuaweiClient {
         } else if let sid = Self.tag("SessionID", in: xml), !sid.isEmpty {
             sessionCookie = "SessionID=\(sid)"
         }
-        if let tok = Self.tag("TokInfo", in: xml), !tok.isEmpty { token = tok }
+        if let tok = Self.tag("TokInfo", in: xml), !tok.isEmpty { tokens = tok.split(separator: "#").map(String.init) }
     }
 
     func connect(host: String, username: String, password: String) async throws {
@@ -177,7 +178,7 @@ actor HuaweiClient {
     }
 
     private func loginOnce() async throws {
-        isLoggedIn = false; token = ""; sessionCookie = ""
+        isLoggedIn = false; tokens = []; sessionCookie = ""
         try await fetchSesTok()
         switch try await scramLogin() {
         case .success:
@@ -188,7 +189,7 @@ actor HuaweiClient {
             // كلمة مرور خاطئة/قفل: لا نكدّس محاولات قديمة فوقها حتى لا يُقفل الحساب
             throw RouterError.api(code)
         }
-        token = ""; sessionCookie = ""
+        tokens = []; sessionCookie = ""
         try await fetchSesTok()
         if try await legacyLogin() { return }
         throw RouterError.loginFailed
@@ -253,7 +254,7 @@ actor HuaweiClient {
     /// (تكديس صيغ خاطئة كان يقرّب قفل المحاولات، والحساب بتوكن قديم كان يفشل دائماً)
     private func legacyLogin() async throws -> Bool {
         let shaB64 = Crypto.sha256(Data(password.utf8)).base64EncodedString()
-        let candidate = Data(Crypto.sha256Hex(username + shaB64 + token).utf8).base64EncodedString()
+        let candidate = Data(Crypto.sha256Hex(username + shaB64 + (tokens.first ?? "")).utf8).base64EncodedString()
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Username>\(Self.esc(username))</Username><Password>\(candidate)</Password><password_type>4</password_type></request>"
         let xml = try await request(path: "/api/user/login", method: "POST", body: body)
         return xml.contains("<response>OK</response>")
@@ -262,10 +263,15 @@ actor HuaweiClient {
     func disconnect() async {
         _ = try? await request(path: "/api/user/logout", method: "POST",
                                 body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Logout>1</Logout></request>")
-        isLoggedIn = false; token = ""; sessionCookie = ""; password = ""
+        isLoggedIn = false; tokens = []; sessionCookie = ""; password = ""
     }
 
     private func ensureSession() async throws {
+        // لا طلبات أثناء الدخول: طلب بين challenge وauthentication يستهلك
+        // توكناً من القائمة ويكسر حالة التحدي المرتبطة بالجلسة.
+        if loginInProgress {
+            await withCheckedContinuation { loginWaiters.append($0) }
+        }
         if !isLoggedIn { try await reloginSilently() }
     }
     func get(_ path: String) async throws -> String {
@@ -279,7 +285,9 @@ actor HuaweiClient {
     }
     func post(_ path: String, _ body: String) async throws -> String {
         try await ensureSession()
-        if token.isEmpty { try? await fetchSesTok() }
+        // لا SesTokInfo بعد الدخول أبداً: ينشئ جلسة جديدة ويمسح جلسة المدير.
+        // إن فرغت قائمة التوكنات نعيد الدخول كما في الأندرويد.
+        if tokens.isEmpty { try await reloginSilently() }
         do { return try await request(path: path, method: "POST", body: body) }
         catch RouterError.sessionExpired(_) {
             try await reloginSilently()

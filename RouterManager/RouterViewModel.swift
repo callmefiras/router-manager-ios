@@ -132,6 +132,7 @@ final class RouterViewModel: ObservableObject {
     func connect(passwordOverride: String? = nil) async {
         guard !busy, let device = selected else { return }
         let password = passwordOverride ?? Keychain.password(for: device.id) ?? ""
+        pollTask?.cancel(); pollTask = nil // لا استطلاع ينافس الدخول على الجلسة
         busy = true; connected = false; statusMessage = "جارٍ الاتصال بـ \(device.host)…"
         do {
             try await client.connect(host: device.host, username: device.username, password: password)
