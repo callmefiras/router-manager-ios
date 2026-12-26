@@ -877,83 +877,98 @@ actor HuaweiClient {
                               attempts: 2, method: "تبديل APN والرجوع",
                               publicOld: oldPublic, publicNew: pub)
     }
+    // MARK: - DNS عبر WAN (cradle) كما في الأندرويد المفكوك
+    // الآلية الأصلية لا تكتب /api/dhcp/settings أصلاً (لهذا بقي DNS عند
+    // 192.168.8.1 عندنا): تقرأ وتكتب /api/cradle/basic-info، وتنسخ حقول
+    // WAN كما هي حرفياً (ipaddress هنا عنوان WAN ويُنسخ دون تغيير؛
+    // IP الجهاز المحلي 192.168.8.1 لا يظهر ولا يُلمس)، وتغيّر فقط
+    // dynamicsetdnsmanual/dynamicprimarydns/dynamicsecondarydns.
+    private func cradleDNS() async throws -> DNSState {
+        let xml = try await get("/api/cradle/basic-info")
+        guard let mode = Self.tag("dynamicsetdnsmanual", in: xml),
+              mode == "0" || mode == "1" else { throw RouterError.api("DNS") }
+        let p = Self.tag("dynamicprimarydns", in: xml) ?? ""
+        let s = Self.tag("dynamicsecondarydns", in: xml) ?? ""
+        return DNSState(manual: mode == "1",
+                        primary: p == "0.0.0.0" ? "" : p,
+                        secondary: s == "0.0.0.0" ? "" : s)
+    }
     func dnsSettings() async throws -> (primary: String, secondary: String) {
+        if let d = try? await cradleDNS(), !d.primary.isEmpty {
+            return (d.primary, d.secondary)
+        }
+        // احتياط قراءة فقط للطرازات التي لا تكشف cradle: قيم DHCP الحية
         let xml = try await get("/api/dhcp/settings")
         let manual = (Self.tag("DnsStatus", in: xml) ?? "0") == "1"
-            || (Self.tag("dynamicsetdnsmanual", in: xml) ?? "0") == "1"
         if manual {
-            return (Self.tag("PrimaryDns", in: xml) ?? Self.tag("dynamicprimarydns", in: xml) ?? "",
-                    Self.tag("SecondaryDns", in: xml) ?? Self.tag("dynamicsecondarydns", in: xml) ?? "")
+            return (Self.tag("PrimaryDns", in: xml) ?? "",
+                    Self.tag("SecondaryDns", in: xml) ?? "")
         }
-        // تلقائي: القيم الحية من المشغّل إن كشفها الجهاز
         return (Self.tag("dynamicprimarydns", in: xml) ?? Self.tag("PrimaryDns", in: xml) ?? "",
                 Self.tag("dynamicsecondarydns", in: xml) ?? Self.tag("SecondaryDns", in: xml) ?? "")
     }
     /// حالة DNS مع التمييز بين التلقائي واليدوي، لحفظ الأصل والرجوع له بدقة
     func dnsState() async throws -> DNSState {
+        if let d = try? await cradleDNS() { return d }
         let xml = try await get("/api/dhcp/settings")
         let manual = (Self.tag("DnsStatus", in: xml) ?? "0") == "1"
-            || (Self.tag("dynamicsetdnsmanual", in: xml) ?? "0") == "1"
-        if manual {
-            return DNSState(manual: true,
-                            primary: Self.tag("PrimaryDns", in: xml) ?? Self.tag("dynamicprimarydns", in: xml) ?? "",
-                            secondary: Self.tag("SecondaryDns", in: xml) ?? Self.tag("dynamicsecondarydns", in: xml) ?? "")
-        }
-        return DNSState(manual: false,
-                        primary: Self.tag("dynamicprimarydns", in: xml) ?? Self.tag("PrimaryDns", in: xml) ?? "",
-                        secondary: Self.tag("dynamicsecondarydns", in: xml) ?? Self.tag("SecondaryDns", in: xml) ?? "")
+        return DNSState(manual: manual,
+                        primary: Self.tag("PrimaryDns", in: xml) ?? "",
+                        secondary: Self.tag("SecondaryDns", in: xml) ?? "")
     }
-    /// كتابة DNS فقط: نعيد إرسال ردّ الجهاز نفسه حرفياً بكل حقوله
-    /// (IP الجهاز 192.168.8.1 والقناع ونطاق DHCP لا تُلمس ولا تُستبدل بقيم افتراضية)،
-    /// ونغيّر حقول DNS وحدها. الحقول الديناميكية تُكتب دائماً لا فقط إن ظهرت
-    /// في القراءة: في H155 هي التي تثبّت DNS اليدوي فعلياً، وغيابها كان
-    /// سبب «DNS ما يتغير». ثم إعادة قراءة وتحقق قبل إعلان النجاح.
+    /// كتابة DNS بآلية الأندرويد المفكوك نفسها (بكودنا): POST إلى
+    /// /api/cradle/basic-info بجسم ينسخ حقول WAN الأربعة عشر كما قرأها
+    /// الجهاز، مضافاً dialmode=0 وmaxidletime=600 وحقول IPv6 إن وُجدت،
+    /// ولا يتغير إلا dynamicsetdnsmanual وقيمتا DNS الديناميكيتان
+    /// (0.0.0.0 عند التلقائي). ثم انتظار 2.5 ثانية وإعادة قراءة حتى
+    /// 5 محاولات بفاصل ثانيتين قبل إعلان النجاح أو الفشل.
     @discardableResult
     func setDNS(primary: String, secondary: String) async throws -> (primary: String, secondary: String) {
-        let current = try await get("/api/dhcp/settings")
         let manual = !primary.isEmpty
-        // جسم الطلب = حقول الردّ كما هي، دون غلاف response ودون إعلان XML
-        var inner = current
-        if let r = inner.range(of: "<response>") { inner = String(inner[r.upperBound...]) }
-        if let r = inner.range(of: "</response>") { inner = String(inner[..<r.lowerBound]) }
-        inner = inner.replacingOccurrences(of: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>", with: "")
-        func setTag(_ name: String, _ value: String) {
-            let tag = "<\(name)>\(value)</\(name)>"
-            if let re = try? NSRegularExpression(pattern: "<\(name)>.*?</\(name)>",
-                                                 options: [.dotMatchesLineSeparators]) {
-                let ns = inner as NSString
-                if re.firstMatch(in: inner, range: NSRange(location: 0, length: ns.length)) != nil {
-                    inner = re.stringByReplacingMatches(in: inner,
-                        range: NSRange(location: 0, length: ns.length),
-                        withTemplate: NSRegularExpression.escapedTemplate(for: tag))
-                    return
-                }
-            }
-            inner += tag
+        let dns1 = manual ? primary : "0.0.0.0"
+        let dns2 = (manual && !secondary.isEmpty) ? secondary : "0.0.0.0"
+        let xml = try await get("/api/cradle/basic-info")
+        guard let connectionMode = Self.tag("connectionmode", in: xml),
+              !connectionMode.isEmpty else { throw RouterError.api("DNS") }
+        // connectionmode=7 يعني Multi-WAN وله مسار DNS منفصل في الأصلي
+        guard connectionMode != "7" else { throw RouterError.api("DNS") }
+        for required in ["pppoemtu", "dynamicipmtu", "staticipmtu", "dynamicsetdnsmanual"] {
+            guard Self.tag(required, in: xml) != nil else { throw RouterError.api("DNS") }
         }
-        setTag("DnsStatus", manual ? "1" : "0")
-        setTag("PrimaryDns", primary)
-        setTag("SecondaryDns", secondary)
-        setTag("dynamicsetdnsmanual", manual ? "1" : "0")
-        setTag("dynamicprimarydns", primary)
-        setTag("dynamicsecondarydns", secondary)
-        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request>\(inner)</request>"
-        _ = try await post("/api/dhcp/settings", body)
-        // تحقق بإعادة القراءة: الجهاز قد يحتاج لحظة لتثبيت القيم،
-        // والقبول إن طابقت أيٌّ من مجموعتي الحقول (DHCP أو الديناميكية)
-        for attempt in 0..<4 {
-            if attempt > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
-            let xml = try await get("/api/dhcp/settings")
-            if !manual {
-                let off = (Self.tag("DnsStatus", in: xml) ?? "0") != "1"
-                    && (Self.tag("dynamicsetdnsmanual", in: xml) ?? "0") != "1"
-                if off { return await dnsSettingsOrEmpty() }
-                continue
+        func esc(_ v: String) -> String {
+            v.replacingOccurrences(of: "&", with: "&amp;")
+             .replacingOccurrences(of: "<", with: "&lt;")
+             .replacingOccurrences(of: ">", with: "&gt;")
+        }
+        var inner = ""
+        for field in ["connectionmode", "pppoeuser", "pppoeservname", "pppoemtu",
+                      "dynamicipmtu", "ipaddress", "netmask", "gateway",
+                      "primarydns", "secondarydns", "staticipmtu",
+                      "dynamicsetdnsmanual", "dynamicprimarydns", "dynamicsecondarydns"] {
+            var value = Self.tag(field, in: xml) ?? ""
+            if field == "dynamicsetdnsmanual" { value = manual ? "1" : "0" }
+            if field == "dynamicprimarydns" { value = dns1 }
+            if field == "dynamicsecondarydns" { value = dns2 }
+            inner += "<\(field)>\(esc(value))</\(field)>"
+        }
+        inner += "<dialmode>0</dialmode><maxidletime>600</maxidletime>"
+        for field in ["ipv6enable", "ipv6address", "ipv6prefixlength",
+                      "ipv6gateway", "ipv6primarydns", "ipv6secondarydns"] {
+            if let value = Self.tag(field, in: xml) {
+                inner += "<\(field)>\(esc(value))</\(field)>"
             }
-            let pairs = [(Self.tag("PrimaryDns", in: xml) ?? "", Self.tag("SecondaryDns", in: xml) ?? ""),
-                         (Self.tag("dynamicprimarydns", in: xml) ?? "", Self.tag("dynamicsecondarydns", in: xml) ?? "")]
-            if pairs.contains(where: { $0.0 == primary && (secondary.isEmpty || $0.1 == secondary) }) {
-                return (primary, secondary)
+        }
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request>\(inner)</request>"
+        _ = try await post("/api/cradle/basic-info", body)
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        for attempt in 0..<5 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 2_000_000_000) }
+            guard let now = try? await cradleDNS() else { continue }
+            let pOK = manual ? now.primary == dns1 : !now.manual
+            let sOK = dns2 == "0.0.0.0" || now.secondary == dns2 || now.secondary.isEmpty
+            if now.manual == manual && pOK && sOK {
+                if manual { return (dns1, dns2 == "0.0.0.0" ? "" : dns2) }
+                return await dnsSettingsOrEmpty()
             }
         }
         throw RouterError.api("DNS")
@@ -961,7 +976,6 @@ actor HuaweiClient {
     private func dnsSettingsOrEmpty() async -> (primary: String, secondary: String) {
         (try? await dnsSettings()) ?? ("", "")
     }
-
     // MARK: - النطاقات والخلية والأوضاع
     private func netModeXML() async throws -> String { try await get("/api/net/net-mode") }
     private func netModeBody(mode: String, networkBand: String, lte: String, nr: String) -> String {
@@ -1223,11 +1237,10 @@ extension HuaweiClient {
     }
     /// وضع DNS الحالي فعلياً: تلقائي/يدوي مع القيم، لخانة DNS
     func dnsMode() async throws -> (manual: Bool, primary: String, secondary: String) {
-        let xml = try await get("/api/dhcp/settings")
-        let manual = (Self.tag("DnsStatus", in: xml) ?? "0") == "1"
-            || (Self.tag("dynamicsetdnsmanual", in: xml) ?? "0") == "1"
+        let state = try await dnsState()
+        if state.manual { return (true, state.primary, state.secondary) }
         let values = try await dnsSettings()
-        return (manual, values.primary, values.secondary)
+        return (false, values.primary, values.secondary)
     }
     func gameTurboStatus() async -> Bool? {
         guard let text = try? await get("/api/hilink/higame") else { return nil }
