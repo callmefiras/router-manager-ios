@@ -182,17 +182,17 @@ struct AntennaView: View {
     @EnvironmentObject var vm: RouterViewModel
     @Environment(\.dismiss) var dismiss
     @State private var hideSecondary = false
-    @State private var duration = 60
+    @State private var duration = 30
     @State private var soundOn = true
     @State private var lastBest: Double?
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
-                    HStack(spacing: 10) {
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Button(hideSecondary ? "إظهار الثانوي" : "إخفاء الثانوي") { hideSecondary.toggle() }
                             .buttonStyle(.bordered)
-                        Button("\(duration) ث") { duration = duration == 60 ? 30 : (duration == 30 ? 120 : 60) }
+                        Button("آخر \(duration) ثانية") { duration = duration == 10 ? 30 : (duration == 30 ? 60 : 10) }
                             .buttonStyle(.bordered)
                         Button(soundOn ? "الصوت: يعمل" : "الصوت: صامت") { soundOn.toggle() }
                             .buttonStyle(.bordered)
@@ -214,7 +214,7 @@ struct AntennaView: View {
                         }
                     }
                     footerStrip
-                }.padding()
+                }.padding(.horizontal, 8).padding(.vertical, 6)
             }
             .background(Theme.bg)
             .navigationTitle("توجيه الأنتنينا — مراقبة جميع الترددات لحظيا")
@@ -225,8 +225,7 @@ struct AntennaView: View {
                 }
             }
             .task {
-                let end = Date().addingTimeInterval(TimeInterval(duration))
-                while !Task.isCancelled && Date() < end {
+                while !Task.isCancelled {
                     if vm.connected {
                         await vm.refreshSignal()
                         // تنبيه صوتي عند تحسّن واضح أثناء التوجيه
@@ -237,7 +236,7 @@ struct AntennaView: View {
                             lastBest = max(lastBest ?? current, current)
                         }
                     }
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
                 }
             }
         }
@@ -261,18 +260,27 @@ struct AntennaView: View {
         }
     }
     private func metric(_ label: String, _ v: Double?, _ field: String) -> some View {
-        VStack(spacing: 6) {
+        let window = vm.samples(lastSeconds: duration).compactMap { sample -> Double? in
+            switch field {
+            case "rsrp": return sample.signal.nrRsrp ?? sample.signal.rsrp
+            case "sinr": return sample.signal.nrSinr ?? sample.signal.sinr
+            case "rsrq": return sample.signal.nrRsrq ?? sample.signal.rsrq
+            default: return sample.signal.nrRssi ?? sample.signal.rssi
+            }
+        }
+        return VStack(spacing: 5) {
             Text(label).font(.caption).foregroundStyle(.gray)
             Text(fmt(v)).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.metricColor(field, v))
-            Sparkline(values: vm.signalHistory, color: Theme.metricColor(field, v))
-                .frame(height: 36)
-        }.frame(maxWidth: .infinity).padding(10)
+            Sparkline(values: window, color: Theme.metricColor(field, v))
+                .frame(height: 34)
+        }.frame(maxWidth: .infinity).padding(9)
             .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.metricColor(field, v).opacity(0.6)))
     }
     private var footerStrip: some View {
-        let best = vm.signalHistory.max()
-        let trend = (vm.signalHistory.last ?? 0) - (vm.signalHistory.first ?? 0)
+        let window = vm.samples(lastSeconds: duration).compactMap { $0.signal.nrRsrp ?? $0.signal.rsrp }
+        let best = window.max()
+        let trend = (window.last ?? 0) - (window.first ?? 0)
         return Card {
             HStack(spacing: 8) {
                 VStack { Text("قوة الإشارة").font(.caption2).foregroundStyle(.gray)
@@ -319,9 +327,9 @@ struct SpeedView: View {
     @State private var serverPings: [(String, Double?)] = []
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: 10) {
                 Card {
-                    VStack(spacing: 12) {
+                    VStack(spacing: 10) {
                         HStack {
                             VStack { Text(ping.map { String(format: "%.0f", $0) } ?? "—").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
                                 Text("بنق ms").font(.caption).foregroundStyle(.gray) }
@@ -542,7 +550,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
+                VStack(spacing: 10) {
                     displayModes
                     savedDevices
                     generalCard
@@ -552,8 +560,12 @@ struct SettingsView: View {
             }
             .background(Theme.bg)
             .navigationTitle("الإعدادات")
-            .sheet(isPresented: $showAdd) { AddDeviceView() }
-            .sheet(item: $editing) { device in AddDeviceView(editing: device) }
+            .overlay { if showAdd { DeviceDialogView { showAdd = false } } }
+            .overlay {
+                if let device = editing {
+                    DeviceDialogView(editing: device) { editing = nil }
+                }
+            }
             .alert("الدعم الفني عبر واتساب", isPresented: $showSupport) {
                 Button("حسناً", role: .cancel) {}
             } message: { Text("لا يوجد رقم دعم مضبوط في نسختك الشخصية.") }
@@ -759,7 +771,7 @@ struct SettingsView: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("حول التطبيق").bold().foregroundStyle(.white)
-                    Text("مدير الراوتر - الإصدار 2.1").font(.caption).foregroundStyle(.gray)
+                    Text("مدير الراوتر - الإصدار 2.2").font(.caption).foregroundStyle(.gray)
                     Text("كل الميزات مفتوحة بدون اشتراك").font(.caption).foregroundStyle(Theme.green)
                 }
                 Image(systemName: "info.circle.fill").font(.system(size: 20)).foregroundStyle(.gray)

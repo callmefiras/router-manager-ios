@@ -490,6 +490,15 @@ struct BandsView: View {
     @State private var supportedNR: Set<BandOption>?
     var body: some View {
         Form {
+            if let carrier = CarrierBands.carrier(operatorName: vm.info.operatorName,
+                                                  plmn: vm.info.plmn, imsi: vm.info.imsi) {
+                Section("ترددات شريحتك — \(carrier.name)") {
+                    Text("4G: " + carrier.lte.map { "\($0.1) (\($0.0))" }.joined(separator: "، "))
+                        .font(.caption)
+                    Text("5G: " + carrier.nr.map { "\($0.1) (\($0.0))" }.joined(separator: "، "))
+                        .font(.caption)
+                }
+            }
             Section("نطاقات 4G") {
                 ForEach(Bands.lte.filter { supportedLTE?.contains($0) ?? true }) { band in
                     toggle(band, in: $vm.selectedLTE)
@@ -604,18 +613,49 @@ struct CellLockView: View {
 
 struct NetworkModeView: View {
     @EnvironmentObject var vm: RouterViewModel
+    @State private var current = ""
     var body: some View {
-        List {
-            ForEach(NetworkMode.allCases) { mode in
-                Button(mode.title) {
-                    Task { await vm.run("جارٍ تغيير وضع الشبكة…") {
-                        try await vm.client.setNetworkMode(mode)
-                        return "وضع الشبكة: \(mode.title)"
-                    } }
-                }.disabled(!vm.connected || vm.busy)
-            }
-            Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
-        }.navigationTitle("وضع الشبكة")
+        ScrollView {
+            VStack(spacing: 8) {
+                Card {
+                    VStack(spacing: 8) {
+                        SectionTitle(ar: "وضع الشبكة", en: "5G ⇄ 4G", icon: "antenna.radiowaves.left.and.right")
+                        ForEach(NetworkMode.allCases) { mode in
+                            Button {
+                                Task {
+                                    await vm.run("جارٍ تغيير وضع الشبكة…") {
+                                        try await vm.client.setNetworkMode(mode)
+                                        return "وضع الشبكة: \(mode.title)"
+                                    }
+                                    current = mode.rawValue
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: current == mode.rawValue ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(current == mode.rawValue ? Theme.green : .gray)
+                                    Text(mode.title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                                    Spacer()
+                                    Text(mode == .only5G || mode == .prefer5G ? "5G" : mode == .only4G ? "4G" : "5G ⇄ 4G")
+                                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.cyan)
+                                }.padding(.horizontal, 12).frame(height: 48)
+                                    .background(current == mode.rawValue ? Theme.green.opacity(0.10) : Theme.card2)
+                                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                                    .overlay(RoundedRectangle(cornerRadius: 13)
+                                        .stroke(current == mode.rawValue ? Theme.green.opacity(0.7) : Color.white.opacity(0.09)))
+                            }.buttonStyle(.plain).disabled(!vm.connected || vm.busy)
+                        }
+                        if !vm.statusMessage.isEmpty {
+                            Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            }.padding(.horizontal, 8).padding(.vertical, 6)
+        }.background(Theme.bg).navigationTitle("وضع الشبكة")
+        .task {
+            if vm.connected, let bands = try? await vm.client.currentBands() { current = bands.mode }
+        }
     }
 }
 

@@ -131,6 +131,7 @@ struct SignalDisplayView: View {
     var editing: Bool = false
     var onToggle: (String) -> Void = { _ in }
     var bothBands: Bool = false
+    var hideSecondary: Bool = false
     var secondaryLTE: CellInfo? = nil
     var secondaryNR: CellInfo? = nil
 
@@ -159,8 +160,8 @@ struct SignalDisplayView: View {
         Hideable(field: field, hidden: hidden, editing: editing, onTap: onToggle) {
             VStack(spacing: 2) {
                 Text(label).font(.system(size: 10)).foregroundStyle(.gray).lineLimit(1)
-                Text(value.isEmpty ? "—" : value).font(.system(size: 13, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(color)
-            }.frame(maxWidth: .infinity, minHeight: 38).padding(.vertical, 4)
+                Text(value.isEmpty ? "—" : value).font(.system(size: 14, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(color)
+            }.frame(maxWidth: .infinity, minHeight: 46).padding(.vertical, 4)
                 .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.5)))
         }
@@ -246,6 +247,7 @@ struct SignalDisplayView: View {
                     GaugeView(title: "Rssi\nالاستقبال", value: r4, unit: "dBm", minV: -100, maxV: -40, color: Theme.metricColor("rssi", r4))
                 }
             }
+            if !hideSecondary {
             Hideable(field: "secondary", hidden: hidden, editing: editing, onTap: onToggle) {
                 HStack {
                     Text(sec?.band.isEmpty == false ? sec!.band : "—")
@@ -261,6 +263,7 @@ struct SignalDisplayView: View {
                 }.font(.footnote).padding(.horizontal, 12).frame(minHeight: 34)
                     .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08)))
+            }
             }
         }.padding(8)
             .background(Theme.card2.opacity(0.55))
@@ -291,13 +294,13 @@ struct SignalDisplayView: View {
                             GaugeView(title: "Rssi\nالاستقبال", value: rssi, unit: "dBm", minV: -100, maxV: -40, color: Theme.metricColor("rssi", rssi))
                         }
                     }
-                    secondaryRow
+                    if !hideSecondary { secondaryRow }
                 }
             }
         }
     }
     private var colored: some View {
-        VStack(spacing: 12) { headerChips; metricTiles; secondaryRow }
+        VStack(spacing: 10) { headerChips; metricTiles; if !hideSecondary { secondaryRow } }
     }
     private var primary: some View {
         VStack(spacing: 12) {
@@ -313,6 +316,7 @@ struct SignalDisplayView: View {
                 chip("channel", "القناة", mainChannel, .white)
             }
             metricTiles
+            if !hideSecondary { secondaryRow }
         }
     }
     private func miniCard(type: String, band: String, bw: String, cell: String, channel: String,
@@ -337,11 +341,14 @@ struct SignalDisplayView: View {
             .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 16))
     }
     private var sideBySide: some View {
+        VStack(spacing: 10) {
         HStack(spacing: 10) {
             miniCard(type: "5G", band: signal.nrBand, bw: signal.nrBw, cell: signal.nrPci, channel: signal.nrEarfcn,
                      r1: signal.nrRsrp, r2: signal.nrSinr, r3: signal.nrRsrq, r4: signal.nrRssi ?? signal.rssi)
             miniCard(type: "4G", band: signal.band, bw: signal.lteBw, cell: signal.pci, channel: signal.earfcn,
                      r1: signal.rsrp, r2: signal.sinr, r3: signal.rsrq, r4: signal.rssi)
+        }
+        if !hideSecondary { secondaryRow }
         }
     }
     private var table: some View {
@@ -363,6 +370,7 @@ struct SignalDisplayView: View {
             }.font(.caption.bold()).foregroundStyle(.white).padding(.vertical, 12)
                 .background(Theme.green.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.green, lineWidth: 1.5))
+            if !hideSecondary { secondaryRow }
             Text("التردد الأساسي محدد بالإطار الأخضر").font(.caption).foregroundStyle(Theme.green)
         }
     }
