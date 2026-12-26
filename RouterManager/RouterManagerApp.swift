@@ -29,7 +29,7 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.bottom, 86)
+            .padding(.bottom, 96)
             VStack(spacing: 8) {
                 if !vm.toast.isEmpty { toastView }
                 floatingBar
@@ -63,25 +63,25 @@ struct ContentView: View {
             tabButton(2, "الخدمات", "wrench.and.screwdriver.fill", Theme.orange)
             tabButton(3, "الإعدادات", "gearshape.fill", Theme.accent)
         }
-        .padding(6)
+        .padding(9)
+        .frame(maxWidth: 270).frame(height: 70)
         .background(Color(red: 0.09, green: 0.10, blue: 0.14).opacity(0.97))
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.10)))
-        .padding(.horizontal, 54)
-        .padding(.bottom, 14)
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.10)))
+        .padding(.bottom, 18)
     }
     private func tabButton(_ index: Int, _ title: String, _ icon: String, _ color: Color) -> some View {
         Button { tab = index } label: {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 17))
-                if tab == index { Text(title).font(.caption.bold()).lineLimit(1) }
+                Image(systemName: icon).font(.system(size: 21))
+                if tab == index { Text(title).font(.system(size: 14, weight: .bold)).lineLimit(1) }
             }
             .foregroundStyle(tab == index ? color : .gray)
-            .padding(.horizontal, tab == index ? 14 : 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, tab == index ? 16 : 10)
+            .frame(height: 52)
             .background(tab == index ? color.opacity(0.15) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18)
                 .stroke(tab == index ? color : Color.clear, lineWidth: 1.5))
         }.buttonStyle(.plain)
     }
