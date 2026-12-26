@@ -978,7 +978,7 @@ struct SettingsView: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("حول التطبيق").bold().foregroundStyle(.white)
-                    Text("مدير الراوتر - الإصدار 3.2").font(.caption).foregroundStyle(.gray)
+                    Text("مدير الراوتر - الإصدار 3.3").font(.caption).foregroundStyle(.gray)
                     Text("كل الميزات مفتوحة بدون اشتراك").font(.caption).foregroundStyle(Theme.green)
                 }
                 Image(systemName: "info.circle.fill").font(.system(size: 20)).foregroundStyle(.gray)

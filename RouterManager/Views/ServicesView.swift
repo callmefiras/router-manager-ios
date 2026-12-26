@@ -110,12 +110,6 @@ struct ServicesView: View {
                                 processing = false
                             }
                         }
-                        tileButton("arrow.counterclockwise", "اعادة تعيين الإعدادات", "", Theme.accent, height: 102) {
-                            Task { await vm.run("جارٍ إعادة تعيين الإعدادات…") {
-                                try await vm.client.resetSettings()
-                                return "أُرسل أمر إعادة تعيين الإعدادات"
-                            } }
-                        }
                         tileButton("power", "إيقاف التشغيل", "", Theme.orange, height: 102) {
                             vm.statusMessage = "هذا المودم لا يدعم الإيقاف عن بعد من واجهته؛ أوقفه من زر الجهاز."
                         }
