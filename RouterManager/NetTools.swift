@@ -20,8 +20,8 @@ enum NetTools {
         return values.reduce(0, +) / Double(values.count)
     }
     /// سرعة تنزيل عبر Cloudflare (ملف ~10MB) ورفع عبر POST
-    static func downloadSpeed() async -> Double {
-        guard let u = URL(string: "https://speed.cloudflare.com/__down?bytes=10000000") else { return 0 }
+    static func downloadSpeed(bytes: Int = 10_000_000) async -> Double {
+        guard let u = URL(string: "https://speed.cloudflare.com/__down?bytes=\(bytes)") else { return 0 }
         let start = Date()
         do {
             let (data, _) = try await URLSession.shared.data(from: u)
@@ -29,15 +29,15 @@ enum NetTools {
             return Double(data.count) * 8 / seconds / 1_000_000
         } catch { return 0 }
     }
-    static func uploadSpeed() async -> Double {
+    static func uploadSpeed(bytes: Int = 2_000_000) async -> Double {
         guard let u = URL(string: "https://speed.cloudflare.com/__up") else { return 0 }
         var req = URLRequest(url: u); req.httpMethod = "POST"
-        req.httpBody = Data(count: 2_000_000)
+        req.httpBody = Data(count: bytes)
         let start = Date()
         do {
             _ = try await URLSession.shared.data(for: req)
             let seconds = max(Date().timeIntervalSince(start), 0.01)
-            return 2_000_000 * 8 / seconds / 1_000_000
+            return Double(bytes) * 8 / seconds / 1_000_000
         } catch { return 0 }
     }
     static let gameServers: [(name: String, url: String)] = [

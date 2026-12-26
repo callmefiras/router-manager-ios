@@ -192,6 +192,10 @@ final class RouterViewModel: ObservableObject {
             }
         }
     }
+    /// إيقاف الاستطلاع أثناء عملية طويلة متعددة الخطوات حتى لا تنافس الجلسة،
+    /// بدون busy حتى يبقى زر الإيقاف ظاهراً وقابلاً للضغط.
+    func suspendPolling() { pollTask?.cancel(); pollTask = nil }
+    func resumePolling() { if connected { startPolling() } }
     func refreshSignal() async {
         guard !refreshing, !busy else { return }
         refreshing = true

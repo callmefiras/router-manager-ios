@@ -200,6 +200,13 @@ struct IPChangeResult: Equatable {
     var attempts: Int; var method: String
     var publicOld: String = ""; var publicNew: String = ""
 }
+struct DNSState: Equatable {
+    var manual: Bool; var primary: String; var secondary: String
+}
+struct CellLockState: Equatable {
+    var locked: Bool; var freq: String = ""; var band: String = ""
+    var cellId: String = ""; var isNR: Bool = false
+}
 struct SavedCellLock: Codable, Identifiable, Equatable {
     var id = UUID(); var freq: String; var band: String; var cellId: String; var isNR: Bool
     var title: String { "\(isNR ? "N" : "B")\(band) • PCI \(cellId) • \(freq)" }

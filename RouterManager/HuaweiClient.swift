@@ -809,6 +809,20 @@ actor HuaweiClient {
         return (Self.tag("dynamicprimarydns", in: xml) ?? Self.tag("PrimaryDns", in: xml) ?? "",
                 Self.tag("dynamicsecondarydns", in: xml) ?? Self.tag("SecondaryDns", in: xml) ?? "")
     }
+    /// حالة DNS مع التمييز بين التلقائي واليدوي، لحفظ الأصل والرجوع له بدقة
+    func dnsState() async throws -> DNSState {
+        let xml = try await get("/api/dhcp/settings")
+        let manual = (Self.tag("DnsStatus", in: xml) ?? "0") == "1"
+            || (Self.tag("dynamicsetdnsmanual", in: xml) ?? "0") == "1"
+        if manual {
+            return DNSState(manual: true,
+                            primary: Self.tag("PrimaryDns", in: xml) ?? Self.tag("dynamicprimarydns", in: xml) ?? "",
+                            secondary: Self.tag("SecondaryDns", in: xml) ?? Self.tag("dynamicsecondarydns", in: xml) ?? "")
+        }
+        return DNSState(manual: false,
+                        primary: Self.tag("dynamicprimarydns", in: xml) ?? Self.tag("PrimaryDns", in: xml) ?? "",
+                        secondary: Self.tag("dynamicsecondarydns", in: xml) ?? Self.tag("SecondaryDns", in: xml) ?? "")
+    }
     /// كتابة DNS فعلياً في حقول DHCP + الحقول الديناميكية إن وجدت، ثم إعادة قراءة وتحقق
     @discardableResult
     func setDNS(primary: String, secondary: String) async throws -> (primary: String, secondary: String) {
@@ -926,6 +940,16 @@ actor HuaweiClient {
         if let xml = try? await get("/api/net/lock-freq"),
            let appliedFreq = Self.tag("freq", in: xml), !appliedFreq.isEmpty,
            appliedFreq != freq { throw RouterError.api("CELLLOCK") }
+    }
+    /// قفل الخلية الحالي إن كشفه الإصدار؛ nil يعني غير معروف لا يعني مفتوحاً
+    func cellLockState() async -> CellLockState? {
+        guard let xml = try? await get("/api/net/lock-freq"),
+              let enable = Self.tag("enable", in: xml), !enable.isEmpty else { return nil }
+        let freq = Self.tag("freq", in: xml) ?? ""
+        return CellLockState(locked: enable != "0" && !freq.isEmpty, freq: freq,
+                             band: Self.tag("band", in: xml) ?? "",
+                             cellId: Self.tag("cellid", in: xml) ?? "",
+                             isNR: (Self.tag("mode", in: xml) ?? "0") == "1")
     }
     func unlockCell() async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><mode>0</mode><enable>0</enable><freq></freq><band></band><cellid></cellid></request>"
