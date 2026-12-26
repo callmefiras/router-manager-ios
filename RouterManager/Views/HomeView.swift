@@ -17,7 +17,7 @@ struct HomeView: View {
                     activeBands
                     if vm.connected { verificationCards; carrierCard; supportedCard }
                 }.padding(.horizontal, 8).padding(.vertical, 6)
-            }
+            }.scrollIndicators(.hidden)
             .background(Theme.bg)
             .navigationBarHidden(true)
             .overlay { if showAddDevice { DeviceDialogView { showAddDevice = false } } }
@@ -310,8 +310,7 @@ struct HomeView: View {
 struct DeviceInfoView: View {
     @EnvironmentObject var vm: RouterViewModel
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
+        AppScreen(title: "معلومات الجهاز", subtitle: "DEVICE INFO") {
                 Card {
                     VStack(spacing: 12) {
                         SectionTitle(ar: "معلومات الجهاز", en: "DEVICE INFO")
@@ -337,19 +336,22 @@ struct DeviceInfoView: View {
                         RowItem(title: "CWMP", value: vm.info.cwmpStatus)
                         RowItem(title: "تحديث البرمجية", value: vm.info.updateStatus)
                         HStack(spacing: 8) {
-                            Button("فحص التحديث") {
+                            AppButton(title: "فحص التحديث", icon: "arrow.clockwise",
+                                      color: Theme.cyan, filled: false,
+                                      enabled: vm.connected) {
                                 Task { vm.info.updateStatus = await vm.client.onlineUpdateStatus() }
-                            }.buttonStyle(.bordered).disabled(!vm.connected)
-                            Button("قراءة CWMP") {
+                            }
+                            AppButton(title: "قراءة CWMP", icon: "doc.text.magnifyingglass",
+                                      color: Theme.purple, filled: false,
+                                      enabled: vm.connected) {
                                 Task { vm.info.cwmpStatus = await vm.client.cwmpStatus() }
-                            }.buttonStyle(.bordered).disabled(!vm.connected)
+                            }
                         }
                     }
                 }
                 Text("المعلومات تعتمد على الراوتر المتصل فعلياً، وتُقرأ منه مباشرة.")
-                    .font(.caption).foregroundStyle(.gray)
-            }.padding()
-        }.background(Theme.bg).navigationTitle("معلومات الجهاز")
+                    .font(.system(size: 11)).foregroundStyle(.gray)
+        }
             .task { if vm.connected { await vm.refreshInfo() } }
     }
     private func masked(_ v: String) -> String {
@@ -382,7 +384,7 @@ struct DeviceDialogView: View {
                         .font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.red)
                     Button { Task { await autoCheck() } } label: {
                         HStack(spacing: 8) {
-                            if checking { ProgressView().tint(Theme.green) }
+                            if checking { AppSpinner(size: 18, color: Theme.green) }
                             else { Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .bold)) }
                             Text(checking ? "جارٍ الفحص…" : "فحص تلقائي")
                                 .font(.system(size: 14, weight: .bold))

@@ -33,6 +33,9 @@ struct CellsView: View {
                                         .stroke(tab == t ? Theme.green : Color.white.opacity(0.18),
                                                 lineWidth: tab == t ? 1.4 : 1))
                             }
+                            AppIconButton(icon: "arrow.clockwise", color: Theme.cyan) {
+                                Task { if vm.connected { await vm.refreshCells() } }
+                            }
                         }
                     }
                     Card {
@@ -63,11 +66,10 @@ struct CellsView: View {
                     }
                     cellLockPanel
                 }.padding(.horizontal, 8).padding(.vertical, 6)
-            }
+            }.scrollIndicators(.hidden)
             .background(Theme.bg)
             .navigationBarHidden(true)
             .task { if vm.connected && vm.cells.isEmpty { await vm.refreshCells() } }
-            .refreshable { if vm.connected { await vm.refreshCells() } }
         }
     }
     private var headerRow: some View {
@@ -187,42 +189,36 @@ struct AntennaView: View {
     @State private var lastBest: Double?
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Button(hideSecondary ? "إظهار الثانوي" : "إخفاء الثانوي") { hideSecondary.toggle() }
-                            .buttonStyle(.bordered)
-                        Button("آخر \(duration) ثانية") { duration = duration == 10 ? 30 : (duration == 30 ? 60 : 10) }
-                            .buttonStyle(.bordered)
-                        Button(soundOn ? "الصوت: يعمل" : "الصوت: صامت") { soundOn.toggle() }
-                            .buttonStyle(.bordered)
-                        NavigationLink { SettingsView() } label: { Text("طريقة عرض الترددات") }
-                            .buttonStyle(.bordered)
+            AppScreen(title: "توجيه الأنتنينا",
+                      subtitle: "مراقبة جميع الترددات لحظياً",
+                      onClose: { dismiss() }) {
+                HStack(spacing: 6) {
+                    antennaChip(hideSecondary ? "إظهار الثانوي" : "إخفاء الثانوي",
+                                selected: hideSecondary) { hideSecondary.toggle() }
+                    antennaChip("آخر \(duration) ثانية", selected: false) {
+                        duration = duration == 10 ? 30 : (duration == 30 ? 60 : 10)
                     }
-                    antennaCard(title: "PRIMARY 5G", band: vm.signal.nrBand,
-                                rsrp: vm.signal.nrRsrp, sinr: vm.signal.nrSinr,
-                                rssi: vm.signal.nrRssi ?? vm.signal.rssi, rsrq: vm.signal.nrRsrq)
-                    antennaCard(title: "PRIMARY 4G", band: vm.signal.band,
-                                rsrp: vm.signal.rsrp, sinr: vm.signal.sinr,
-                                rssi: vm.signal.rssi, rsrq: vm.signal.rsrq)
-                    if !hideSecondary {
-                        antennaCard(title: "SECONDARY", band: vm.cells.first?.band ?? "",
-                                    rsrp: vm.cells.first?.rsrp, sinr: vm.cells.first?.sinr,
-                                    rssi: vm.cells.first?.rssi, rsrq: vm.cells.first?.rsrq)
-                        if vm.cells.isEmpty {
-                            Text("بانتظار البيانات...").foregroundStyle(.gray)
-                        }
-                    }
-                    footerStrip
-                }.padding(.horizontal, 8).padding(.vertical, 6)
-            }
-            .background(Theme.bg)
-            .navigationTitle("توجيه الأنتنينا — مراقبة جميع الترددات لحظيا")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Image(systemName: "xmark.circle.fill") }
+                    antennaChip(soundOn ? "الصوت: يعمل" : "الصوت: صامت",
+                                selected: soundOn) { soundOn.toggle() }
+                    NavigationLink { SettingsView(showBack: true) } label: {
+                        antennaChipLabel("طريقة عرض الترددات", selected: false)
+                    }.buttonStyle(.plain)
                 }
+                antennaCard(title: "PRIMARY 5G", band: vm.signal.nrBand,
+                            rsrp: vm.signal.nrRsrp, sinr: vm.signal.nrSinr,
+                            rssi: vm.signal.nrRssi ?? vm.signal.rssi, rsrq: vm.signal.nrRsrq)
+                antennaCard(title: "PRIMARY 4G", band: vm.signal.band,
+                            rsrp: vm.signal.rsrp, sinr: vm.signal.sinr,
+                            rssi: vm.signal.rssi, rsrq: vm.signal.rsrq)
+                if !hideSecondary {
+                    antennaCard(title: "SECONDARY", band: vm.cells.first?.band ?? "",
+                                rsrp: vm.cells.first?.rsrp, sinr: vm.cells.first?.sinr,
+                                rssi: vm.cells.first?.rssi, rsrq: vm.cells.first?.rsrq)
+                    if vm.cells.isEmpty {
+                        Text("بانتظار البيانات...").foregroundStyle(.gray)
+                    }
+                }
+                footerStrip
             }
             .task {
                 while !Task.isCancelled {
@@ -240,6 +236,22 @@ struct AntennaView: View {
                 }
             }
         }
+    }
+    private func antennaChip(_ title: String, selected: Bool,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) { antennaChipLabel(title, selected: selected) }
+            .buttonStyle(.plain)
+    }
+    private func antennaChipLabel(_ title: String, selected: Bool) -> some View {
+        Text(title).font(.system(size: 11, weight: .bold))
+            .lineLimit(1).minimumScaleFactor(0.75)
+            .foregroundStyle(selected ? .black : Theme.cyan)
+            .frame(maxWidth: .infinity).frame(height: 36)
+            .padding(.horizontal, 4)
+            .background(selected ? Theme.cyan : Theme.cyan.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11)
+                .stroke(Theme.cyan.opacity(selected ? 1 : 0.45)))
     }
     private func antennaCard(title: String, band: String, rsrp: Double?, sinr: Double?,
                              rssi: Double?, rsrq: Double?) -> some View {
@@ -326,8 +338,7 @@ struct SpeedView: View {
     @State private var running = false
     @State private var serverPings: [(String, Double?)] = []
     var body: some View {
-        ScrollView {
-            VStack(spacing: 10) {
+        AppScreen(title: "سرعة وبنق", subtitle: "SPEED TEST") {
                 Card {
                     VStack(spacing: 10) {
                         HStack {
@@ -340,8 +351,9 @@ struct SpeedView: View {
                             VStack { Text(String(format: "%.1f", up)).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.accent)
                                 Text("رفع Mbps").font(.caption).foregroundStyle(.gray) }
                         }
-                        Button(running ? "جارٍ القياس…" : "ابدأ القياس الحقيقي") { Task { await measure() } }
-                            .buttonStyle(.borderedProminent).disabled(running)
+                        AppButton(title: running ? "جارٍ القياس…" : "ابدأ القياس الحقيقي",
+                                  icon: "gauge.with.needle", color: Theme.green,
+                                  enabled: !running) { Task { await measure() } }
                         if let ping {
                             Text(ping < 40 ? "ممتاز للألعاب" : ping < 80 ? "جيد للألعاب" : "ثقيل على الألعاب")
                                 .foregroundStyle(ping < 80 ? Theme.green : Theme.orange).bold()
@@ -365,8 +377,7 @@ struct SpeedView: View {
                         }
                     }
                 }
-            }.padding()
-        }.background(Theme.bg).navigationTitle("سرعة وبنق")
+        }
     }
     private func measure() async {
         running = true
@@ -400,24 +411,25 @@ struct OptimizerView: View {
         ("الكل (تلقائي)", [], [])
     ]
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
+        AppScreen(title: "التحسين الذكي", subtitle: "NETWORK OPTIMIZER") {
                 Card {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("محسّن الشبكة").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                        Picker("الوضع", selection: $auto) {
-                            Text("تلقائي").tag(true); Text("يدوي").tag(false)
-                        }.pickerStyle(.segmented)
-                        Picker("العمق", selection: $depth) {
-                            ForEach(["سريع", "متوسط", "عميق"], id: \.self) { Text($0).tag($0) }
-                        }.pickerStyle(.segmented)
-                        Picker("اختر السيرفر", selection: $server) {
-                            ForEach(["عالمي", "ألعاب", "مخصص"], id: \.self) { Text($0).tag($0) }
-                        }.pickerStyle(.segmented)
+                        Text("الوضع").font(.system(size: 11)).foregroundStyle(.gray)
+                        AppSegmented(options: [("تلقائي", true), ("يدوي", false)],
+                                     selection: $auto)
+                        Text("العمق").font(.system(size: 11)).foregroundStyle(.gray)
+                        AppSegmented(options: [("سريع", "سريع"), ("متوسط", "متوسط"),
+                                               ("عميق", "عميق")],
+                                     selection: $depth, color: Theme.cyan)
+                        Text("اختر السيرفر").font(.system(size: 11)).foregroundStyle(.gray)
+                        AppSegmented(options: [("عالمي", "عالمي"), ("ألعاب", "ألعاب"),
+                                               ("مخصص", "مخصص")],
+                                     selection: $server, color: Theme.purple)
                         if server == "مخصص" {
-                            TextField("https://example.com", text: $customServer)
-                                .font(.caption).autocorrectionDisabled()
-                                .textFieldStyle(.roundedBorder)
+                            AppField(label: "رابط السيرفر المخصص",
+                                     placeholder: "https://example.com",
+                                     text: $customServer, neverCapitalize: true)
                         }
                         ForEach(Array(combos.enumerated()), id: \.offset) { _, combo in
                             Button {
@@ -441,15 +453,23 @@ struct OptimizerView: View {
                                                 ? Theme.green.opacity(0.7) : Color.clear))
                             }.buttonStyle(.plain)
                         }
-                        HStack {
-                            Button(running ? "جارٍ الاختبار…" : "Start Test") { Task { await optimize() } }
-                                .buttonStyle(.borderedProminent).tint(Theme.green)
-                                .disabled(running || !vm.connected)
-                            Button("Stop Test") { running = false }
-                                .buttonStyle(.bordered).tint(Theme.red).disabled(!running)
-                            Spacer()
-                            Text(running ? "Running" : "Ready").font(.caption.bold())
+                        HStack(spacing: 8) {
+                            AppButton(title: running ? "جارٍ الاختبار…" : "Start Test",
+                                      icon: "play.fill", color: Theme.green,
+                                      enabled: !running && vm.connected) {
+                                Task { await optimize() }
+                            }
+                            AppButton(title: "Stop Test", icon: "stop.fill",
+                                      color: Theme.red, filled: false,
+                                      enabled: running) { running = false }
+                        }
+                        HStack(spacing: 6) {
+                            Circle().fill(running ? Theme.orange : Theme.green)
+                                .frame(width: 8, height: 8)
+                            Text(running ? "Running" : "Ready")
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(running ? Theme.orange : Theme.green)
+                            Spacer(minLength: 0)
                         }
                     }
                 }
@@ -459,8 +479,7 @@ struct OptimizerView: View {
                         if log.isEmpty { Text("لا نتائج بعد.").font(.caption).foregroundStyle(.gray) }
                     }
                 }
-            }.padding()
-        }.background(Theme.bg).navigationTitle("التحسين الذكي")
+        }
     }
     private func optimize() async {
         running = true; log = []
@@ -525,7 +544,7 @@ struct GuidesView: View {
         ("قفل خلية", "من الخلايا المجاورة اختر خلية ثم اضافة، أو أدخل بياناتها يدوياً."),
         ("تنشيط الدمج", "إذا خمل الاتصال اضغط تنشيط الدمج في الرئيسية."),
         ("توجيه الأنتنينا", "حرّك الأنتنينا ببطء وراقب الرسم اللحظي وأفضل قوة إشارة."),
-        ("الرسائل SMS", "اقرأ وارد الشريحة وأرسل منها واحذف بالسحب."),
+        ("الرسائل SMS", "اقرأ وارد الشريحة وأرسل منها واحذف بزر سلة المهملات."),
         ("التحسين الذكي", "يجرب سيناريوهات ترددات ويقيس فعلياً ويبقي الأفضل مع تراجع."),
         ("حظر المواقع والتحكم الأسري", "تُطبق على المودم نفسه من قسم التحكم المتقدم."),
         ("إعادة التشغيل", "الخدمات ثم إعادة تشغيل. ينقطع الاتصال دقيقة تقريباً.")
@@ -534,41 +553,53 @@ struct GuidesView: View {
         query.isEmpty ? guides : guides.filter { $0.0.contains(query) || $0.1.contains(query) }
     }
     var body: some View {
-        List(filtered, id: \.0) { guide in
-            DisclosureGroup(guide.0) { Text(guide.1).font(.subheadline).foregroundStyle(.gray) }
+        AppScreen(title: "الشروحات", subtitle: "GUIDES") {
+            AppSearchField(text: $query, placeholder: "ابحث في الشروحات")
+            AppSection(title: "شروحات الاستخدام", icon: "book.fill", color: Theme.purple) {
+                if filtered.isEmpty {
+                    EmptyLine(text: "لا نتائج مطابقة لبحثك.")
+                }
+                ForEach(filtered, id: \.0) { guide in
+                    AppDisclosure(title: guide.0) {
+                        Text(guide.1).font(.system(size: 12)).foregroundStyle(.gray)
+                    }
+                }
+            }
         }
-        .searchable(text: $query, prompt: "ابحث في الشروحات")
-        .navigationTitle("الشروحات")
     }
 }
 
 struct SettingsView: View {
+    var showBack: Bool = false
     @EnvironmentObject var vm: RouterViewModel
     @State private var showAdd = false
     @State private var editing: RouterDevice?
     @State private var showSupport = false
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 10) {
+            AppScreen(title: "الإعدادات", subtitle: "SETTINGS", showBack: showBack) {
                     displayModes
                     savedDevices
                     generalCard
                     supportCard
                     aboutCard
-                }.padding()
             }
-            .background(Theme.bg)
-            .navigationTitle("الإعدادات")
             .overlay { if showAdd { DeviceDialogView { showAdd = false } } }
             .overlay {
                 if let device = editing {
                     DeviceDialogView(editing: device) { editing = nil }
                 }
             }
-            .alert("الدعم الفني عبر واتساب", isPresented: $showSupport) {
-                Button("حسناً", role: .cancel) {}
-            } message: { Text("لا يوجد رقم دعم مضبوط في نسختك الشخصية.") }
+            .overlay {
+                if showSupport {
+                    AppDialog(title: "الدعم الفني عبر واتساب",
+                              message: "لا يوجد رقم دعم مضبوط في نسختك الشخصية.",
+                              icon: "message.fill", color: Theme.green,
+                              confirmTitle: "حسناً", confirmColor: Theme.green,
+                              onConfirm: { showSupport = false },
+                              onCancel: { showSupport = false })
+                }
+            }
         }
     }
 
@@ -653,19 +684,13 @@ struct SettingsView: View {
                             }
                             Spacer()
                         }
-                        HStack(spacing: 10) {
-                            Button {
+                        HStack(spacing: 8) {
+                            deviceAction("arrow.right.to.line", Theme.green) {
                                 vm.selected = device
                                 Task { await vm.connect() }
-                            } label: {
-                                Image(systemName: "arrow.right.to.line").frame(maxWidth: .infinity)
-                            }.buttonStyle(.bordered).tint(Theme.green)
-                            Button { editing = device } label: {
-                                Image(systemName: "pencil").frame(maxWidth: .infinity)
-                            }.buttonStyle(.bordered).tint(Theme.accent)
-                            Button(role: .destructive) { vm.removeDevice(device) } label: {
-                                Image(systemName: "trash").frame(maxWidth: .infinity)
-                            }.buttonStyle(.bordered).tint(Theme.red)
+                            }
+                            deviceAction("pencil", Theme.accent) { editing = device }
+                            deviceAction("trash", Theme.red) { vm.removeDevice(device) }
                         }
                     }.padding(10).background(Theme.card2)
                         .clipShape(RoundedRectangle(cornerRadius: 18))
@@ -690,13 +715,25 @@ struct SettingsView: View {
         }
     }
 
+    private func deviceAction(_ icon: String, _ color: Color,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity).frame(height: 38)
+                .background(color.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(color.opacity(0.42)))
+        }.buttonStyle(.plain)
+    }
+
     private var generalCard: some View {
         Card {
             VStack(spacing: 0) {
                 HStack {
-                    Toggle("", isOn: Binding(get: { vm.autoConnect },
-                                              set: { vm.autoConnect = $0; vm.persist() }))
-                        .labelsHidden().tint(Theme.green)
+                    AppToggle(isOn: Binding(get: { vm.autoConnect },
+                                            set: { vm.autoConnect = $0; vm.persist() }),
+                              color: Theme.green)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {
                         Text("الاتصال بالجهاز الافتراضي تلقائياً").foregroundStyle(.white).bold()
@@ -706,12 +743,11 @@ struct SettingsView: View {
                 }.padding(.vertical, 8)
                 Divider().background(Color.white.opacity(0.2))
                 HStack {
-                    Text("ثانية").foregroundStyle(.gray)
-                    Stepper("\(vm.refreshSeconds)", value: Binding(
+                    Text("ثانية").font(.system(size: 11)).foregroundStyle(.gray)
+                    AppStepper(value: Binding(
                         get: { vm.refreshSeconds },
                         set: { vm.refreshSeconds = $0; vm.persist(); if vm.connected { vm.startPolling() } }),
-                        in: 1...15).labelsHidden()
-                    Text("\(vm.refreshSeconds)").bold().foregroundStyle(.white)
+                        range: 1...15)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {
                         Text("مدة التحديث").foregroundStyle(.white).bold()
@@ -721,10 +757,11 @@ struct SettingsView: View {
                 }.padding(.vertical, 8)
                 Divider().background(Color.white.opacity(0.2))
                 HStack {
-                    Picker("", selection: Binding(get: { vm.language },
-                                                   set: { vm.language = $0; vm.persist() })) {
-                        ForEach(["العربية", "English"], id: \.self) { Text($0).tag($0) }
-                    }.labelsHidden()
+                    AppSegmented(options: [("العربية", "العربية"), ("English", "English")],
+                                 selection: Binding(get: { vm.language },
+                                                    set: { vm.language = $0; vm.persist() }),
+                                 color: Theme.accent)
+                        .frame(width: 168)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {
                         Text("اللغة").foregroundStyle(.white).bold()
@@ -734,10 +771,11 @@ struct SettingsView: View {
                 }.padding(.vertical, 8)
                 Divider().background(Color.white.opacity(0.2))
                 HStack {
-                    Picker("", selection: Binding(get: { vm.themeName },
-                                                   set: { vm.themeName = $0; vm.persist() })) {
-                        ForEach(["غامق", "فاتح"], id: \.self) { Text($0).tag($0) }
-                    }.labelsHidden()
+                    AppSegmented(options: [("غامق", "غامق"), ("فاتح", "فاتح")],
+                                 selection: Binding(get: { vm.themeName },
+                                                    set: { vm.themeName = $0; vm.persist() }),
+                                 color: Theme.purple)
+                        .frame(width: 140)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {
                         Text("الثيم").foregroundStyle(.white).bold()
@@ -771,7 +809,7 @@ struct SettingsView: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("حول التطبيق").bold().foregroundStyle(.white)
-                    Text("مدير الراوتر - الإصدار 2.2").font(.caption).foregroundStyle(.gray)
+                    Text("مدير الراوتر - الإصدار 2.3").font(.caption).foregroundStyle(.gray)
                     Text("كل الميزات مفتوحة بدون اشتراك").font(.caption).foregroundStyle(Theme.green)
                 }
                 Image(systemName: "info.circle.fill").font(.system(size: 20)).foregroundStyle(.gray)

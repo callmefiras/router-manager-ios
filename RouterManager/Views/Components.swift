@@ -383,8 +383,467 @@ struct ProcessingOverlay: View {
             VStack(spacing: 16) {
                 Image(systemName: "wifi.router.fill").font(.system(size: 24)).foregroundStyle(Theme.accent)
                 Text("جاري المعالجة، الرجاء الانتظار...").foregroundStyle(.white).bold()
-                ProgressView().tint(Theme.accent)
+                AppSpinner(color: Theme.accent)
             }.padding(18).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 20))
         }
+    }
+}
+
+// MARK: - مكوّنات مخصصة داخل التطبيق (بديل عناصر آبل الظاهرة)
+
+/// مؤشر تحميل مرسوم داخل التطبيق
+struct AppSpinner: View {
+    var size: CGFloat = 22
+    var color: Color = Theme.accent
+    @State private var rotating = false
+    var body: some View {
+        Circle().trim(from: 0.15, to: 0.85)
+            .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            .frame(width: size, height: size)
+            .rotationEffect(.degrees(rotating ? 360 : 0))
+            .onAppear {
+                withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) {
+                    rotating = true
+                }
+            }
+    }
+}
+
+/// شريط علوي مخصص للشاشات الفرعية بدل شريط تنقّل آبل
+struct AppHeader: View {
+    @Environment(\.dismiss) private var dismiss
+    var title: String
+    var subtitle: String = ""
+    var showBack: Bool = true
+    var onClose: (() -> Void)? = nil
+    var body: some View {
+        HStack(spacing: 8) {
+            if showBack {
+                Button { if let onClose { onClose() } else { dismiss() } } label: {
+                    Image(systemName: onClose == nil ? "chevron.right" : "xmark")
+                        .font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.cyan)
+                        .frame(width: 38, height: 38)
+                        .background(Theme.cyan.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.cyan.opacity(0.40)))
+                }.buttonStyle(.plain)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "wifi.router.fill")
+                .font(.system(size: 15)).foregroundStyle(Theme.cyan)
+                .frame(width: 38, height: 38)
+                .background(Theme.card2)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.09)))
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(Theme.bg)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
+        }
+    }
+}
+
+/// هيكل شاشة فرعية: ترويسة مخصصة + تمرير بدون مؤشر نظام
+struct AppScreen<Content: View>: View {
+    var title: String
+    var subtitle: String = ""
+    var showBack: Bool = true
+    var onClose: (() -> Void)? = nil
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(spacing: 0) {
+            AppHeader(title: title, subtitle: subtitle, showBack: showBack, onClose: onClose)
+            ScrollView {
+                VStack(spacing: 8) { content }
+                    .padding(.horizontal, 8).padding(.vertical, 8)
+            }.scrollIndicators(.hidden)
+        }
+        .background(Theme.bg)
+        .navigationBarHidden(true)
+    }
+}
+
+/// قسم داخل بطاقة داكنة
+struct AppSection<Content: View>: View {
+    var title: String
+    var icon: String? = nil
+    var color: Color = Theme.cyan
+    @ViewBuilder var content: Content
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 8) {
+                if !title.isEmpty {
+                    HStack(spacing: 6) {
+                        if let icon {
+                            Image(systemName: icon).font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(color)
+                        }
+                        Text(title).font(.system(size: 12, weight: .bold)).foregroundStyle(color)
+                        Spacer(minLength: 0)
+                    }
+                }
+                content
+            }
+        }
+    }
+}
+
+/// زر رئيسي مخصص بدل أنماط أزرار النظام
+struct AppButton: View {
+    var title: String
+    var icon: String? = nil
+    var color: Color = Theme.green
+    var filled: Bool = true
+    var filledText: Color = .black
+    var enabled: Bool = true
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let icon { Image(systemName: icon).font(.system(size: 13, weight: .bold)) }
+                Text(title).font(.system(size: 13, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(filled ? filledText : color)
+            .frame(maxWidth: .infinity).frame(height: 42)
+            .background(filled ? color : color.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .stroke(filled ? Color.clear : color.opacity(0.50)))
+        }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.45)
+    }
+}
+
+/// زر أيقونة صغير مخصص (حذف/تعديل/تحديث...)
+struct AppIconButton: View {
+    var icon: String
+    var color: Color = Theme.accent
+    var enabled: Bool = true
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: 38, height: 38)
+                .background(color.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(color.opacity(0.42)))
+        }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.45)
+    }
+}
+
+/// مفتاح تشغيل مرسوم داخل التطبيق
+struct AppToggle: View {
+    @Binding var isOn: Bool
+    var color: Color = Theme.green
+    var body: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) { isOn.toggle() }
+        } label: {
+            ZStack {
+                Capsule().fill(isOn ? color.opacity(0.85) : Color.white.opacity(0.14))
+                    .frame(width: 48, height: 28)
+                    .overlay(Capsule().stroke(isOn ? color : Color.white.opacity(0.22)))
+                Circle().fill(Color.white).frame(width: 22, height: 22)
+                    .offset(x: isOn ? -10 : 10)
+            }
+        }.buttonStyle(.plain)
+    }
+}
+
+/// صف فيه عنوان ومفتاح مخصص
+struct AppToggleRow: View {
+    var title: String
+    var subtitle: String = ""
+    @Binding var isOn: Bool
+    var color: Color = Theme.green
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 10)).foregroundStyle(.gray).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            AppToggle(isOn: $isOn, color: color)
+        }
+        .padding(.horizontal, 10).frame(minHeight: 46)
+        .background(Theme.card2.opacity(0.65))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .stroke(isOn ? color.opacity(0.55) : Color.white.opacity(0.08)))
+    }
+}
+
+/// اختيار مقسّم مخصص
+struct AppSegmented<T: Hashable>: View {
+    var options: [(String, T)]
+    @Binding var selection: T
+    var color: Color = Theme.green
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let selected = selection == option.1
+                Button { selection = option.1 } label: {
+                    Text(option.0).font(.system(size: 12, weight: .bold))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .foregroundStyle(selected ? .black : .gray)
+                        .frame(maxWidth: .infinity).frame(height: 34)
+                        .background(selected ? color : Theme.card2)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10)
+                            .stroke(selected ? color : Color.white.opacity(0.10)))
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Theme.card2.opacity(0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.08)))
+    }
+}
+
+/// خانة إدخال مخصصة الشكل (الكيبورد نفسه من النظام بطبيعته)
+struct AppField: View {
+    var label: String = ""
+    var placeholder: String = ""
+    @Binding var text: String
+    var keyboard: UIKeyboardType = .default
+    var secure: Bool = false
+    var multiline: Bool = false
+    var neverCapitalize: Bool = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !label.isEmpty {
+                Text(label).font(.system(size: 11)).foregroundStyle(.gray)
+            }
+            Group {
+                if secure {
+                    SecureField(placeholder, text: $text)
+                } else if multiline {
+                    TextField(placeholder, text: $text, axis: .vertical).lineLimit(3...6)
+                } else {
+                    TextField(placeholder, text: $text)
+                }
+            }
+            .keyboardType(keyboard).autocorrectionDisabled()
+            .textInputAutocapitalization(neverCapitalize ? .never : .sentences)
+            .font(.system(size: 13)).foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, multiline ? 8 : 0)
+            .frame(minHeight: 42, alignment: .leading)
+            .background(Theme.card2)
+            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.12)))
+        }
+    }
+}
+
+/// خانة بحث مخصصة
+struct AppSearchField: View {
+    @Binding var text: String
+    var placeholder: String = "ابحث"
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.gray)
+            TextField(placeholder, text: $text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .font(.system(size: 13)).foregroundStyle(.white)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 15))
+                        .foregroundStyle(.gray)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10).frame(height: 42)
+        .background(Theme.card2)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12)))
+    }
+}
+
+/// عدّاد +/- مخصص
+struct AppStepper: View {
+    @Binding var value: Int
+    var range: ClosedRange<Int>
+    var onChange: (Int) -> Void = { _ in }
+    var body: some View {
+        HStack(spacing: 6) {
+            stepperButton("plus", enabled: value < range.upperBound) {
+                value = min(range.upperBound, value + 1); onChange(value)
+            }
+            Text("\(value)").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                .frame(minWidth: 30)
+            stepperButton("minus", enabled: value > range.lowerBound) {
+                value = max(range.lowerBound, value - 1); onChange(value)
+            }
+        }
+        .padding(4)
+        .background(Theme.card2)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12)))
+    }
+    private func stepperButton(_ icon: String, enabled: Bool,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 12, weight: .bold))
+                .foregroundStyle(enabled ? Theme.cyan : .gray)
+                .frame(width: 32, height: 32)
+                .background(Theme.cyan.opacity(enabled ? 0.14 : 0.05))
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+        }.buttonStyle(.plain).disabled(!enabled)
+    }
+}
+
+/// قسم قابل للطي مخصص
+struct AppDisclosure<Content: View>: View {
+    var title: String
+    @State private var expanded = false
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.cyan)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .frame(width: 28, height: 28)
+                        .background(Theme.cyan.opacity(0.12)).clipShape(Circle())
+                }
+                .padding(.horizontal, 10).frame(minHeight: 46)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if expanded {
+                content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.bottom, 10)
+            }
+        }
+        .background(Theme.card2.opacity(0.65))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .stroke(expanded ? Theme.cyan.opacity(0.45) : Color.white.opacity(0.08)))
+    }
+}
+
+/// نافذة تأكيد/تنبيه داخل التطبيق
+struct AppDialog: View {
+    var title: String
+    var message: String = ""
+    var icon: String = "exclamationmark.triangle.fill"
+    var color: Color = Theme.orange
+    var confirmTitle: String
+    var cancelTitle: String? = nil
+    var confirmColor: Color = Theme.green
+    var onConfirm: () -> Void
+    var onCancel: () -> Void = {}
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.72).ignoresSafeArea()
+                .onTapGesture { onCancel() }
+            VStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(color)
+                    .frame(width: 52, height: 52)
+                    .background(color.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(color.opacity(0.45)))
+                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                if !message.isEmpty {
+                    Text(message).font(.system(size: 12)).foregroundStyle(.gray)
+                        .multilineTextAlignment(.center)
+                }
+                HStack(spacing: 8) {
+                    AppButton(title: confirmTitle, color: confirmColor,
+                              filledText: confirmColor == Theme.red ? .white : .black) {
+                        onConfirm()
+                    }
+                    if let cancelTitle {
+                        AppButton(title: cancelTitle, color: .gray, filled: false) { onCancel() }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 330)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(color.opacity(0.50)))
+            .padding(.horizontal, 20)
+        }
+    }
+}
+
+/// لوحة تحرير داخل التطبيق
+struct AppPanel<Content: View>: View {
+    var title: String
+    var color: Color = Theme.green
+    var onClose: () -> Void
+    @ViewBuilder var content: Content
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.72).ignoresSafeArea()
+                .onTapGesture { onClose() }
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(title).font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    Spacer(minLength: 0)
+                    Button(action: onClose) {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.gray)
+                            .frame(width: 32, height: 32)
+                            .background(Theme.card2).clipShape(Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.14)))
+                    }.buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
+                VStack(spacing: 10) { content }.padding(14)
+            }
+            .frame(maxWidth: 340)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(color.opacity(0.55)))
+            .padding(.horizontal, 18)
+            .padding(.vertical, 40)
+        }
+    }
+}
+
+/// سطر حالة صغير أسفل الشاشات
+struct StatusLine: View {
+    var text: String
+    var body: some View {
+        if !text.isEmpty {
+            Text(text).font(.system(size: 11)).foregroundStyle(.gray)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// نص فارغ موحّد
+struct EmptyLine: View {
+    var text: String
+    var body: some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(.gray)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
     }
 }
