@@ -13,13 +13,13 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
                     topCard
                     if showBands { BandsPanelView() }
                     if showInfo { deviceInfoPanel }
                     activeBands
                     if vm.connected { verificationCards; carrierCard; supportedCard }
-                }.padding(.horizontal, 7).padding(.vertical, 4)
+                }.padding(.horizontal, 5).padding(.vertical, 4)
             }.scrollIndicators(.hidden)
             .background(Theme.bg)
             .navigationBarHidden(true)
@@ -36,7 +36,7 @@ struct HomeView: View {
     // الشريط العلوي والأزرار السريعة في بطاقة واحدة مثل الأصلي
     private var topCard: some View {
         Card {
-            VStack(spacing: 7) {
+            VStack(spacing: 8) {
                 HStack(spacing: 7) {
                     Image(systemName: "wifi.router.fill")
                         .font(.system(size: 17)).foregroundStyle(.gray)
@@ -146,7 +146,7 @@ struct HomeView: View {
                 Text(top).font(.system(size: 11, weight: .semibold)).foregroundStyle(.gray)
                     .frame(height: 17)
             }
-            Text(title).font(.system(size: 12, weight: .semibold))
+            Text(title).font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(highlighted ? Theme.cyan : .white).lineLimit(1)
         }.frame(maxWidth: .infinity).frame(height: 42)
             .background(highlighted ? Theme.cyan.opacity(0.10) : Theme.card2)
@@ -164,7 +164,7 @@ struct HomeView: View {
                         .frame(width: 26, height: 26)
                         .background(Theme.purple.opacity(0.16))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                    Text("الترددات النشطة").font(.subheadline.bold()).foregroundStyle(.white)
+                    Text("الترددات النشطة").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                     Spacer()
                     Button(vm.hideSecondary ? "إظهار الثانوي" : "إخفاء الثانوي") {
                         vm.hideSecondary.toggle(); vm.persist()
@@ -317,10 +317,10 @@ struct HomeView: View {
         HStack(spacing: 5) {
             Text(title).font(.caption.bold()).foregroundStyle(color)
             Circle().fill(color).frame(width: 6, height: 6)
-        }.padding(.horizontal, 8).frame(height: 26)
+        }.padding(.horizontal, 8).frame(height: 28)
             .background(color.opacity(0.13))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.5)))
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(color.opacity(0.5)))
     }
 }
 
