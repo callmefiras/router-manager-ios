@@ -522,30 +522,96 @@ actor HuaweiClient {
         t.connectTime = Int(num("CurrentConnectTime", in: xml) ?? 0)
         return t
     }
+    /// قائمة خلايا هواوي الحديث: نص واحد، سجلات مفصولة بـ؛ وحقول بـ،
+    /// مجاورة 7 حقول: earfcn,band,pci,rsrp,rsrq,rssi,sinr
+    /// ثانوية 8 حقول: earfcn,band,bandwidth,pci,rsrp,rsrq,rssi,sinr
+    /// (لا توجد كتل <cell>؛ البحث عنها كان يرجّع قائمة فارغة دائماً)
+    private static func parseCellList(_ raw: String?, isNR: Bool, secondary: Bool) -> [CellInfo] {
+        guard let raw, !raw.isEmpty else { return [] }
+        func value(_ s: String) -> Double? {
+            let t = s.trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: "dBm", with: "").replacingOccurrences(of: "dB", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            return (t.isEmpty || t == "--") ? nil : Double(t)
+        }
+        func bandName(_ s: String) -> String {
+            let t = s.trimmingCharacters(in: .whitespaces).uppercased()
+            if t.isEmpty || t == "--" { return "" }
+            if let c = parseCarriers(t).first { return c.band }
+            if t.allSatisfy(\.isNumber) { return (isNR ? "N" : "B") + t }
+            return t.count <= 4 ? t : shortBand(t)
+        }
+        return raw.split(separator: ";").compactMap { record in
+            let f = record.split(separator: ",", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            guard f.count >= 7 else { return nil }
+            let hasBw = f.count >= 8
+            let base = hasBw ? 3 : 2   // موضع pci
+            let pci = f[base] == "--" ? "" : f[base]
+            let earfcn = dlEarfcn(f[0])
+            guard !pci.isEmpty || !earfcn.isEmpty else { return nil }
+            return CellInfo(pci: pci, earfcn: earfcn, band: bandName(f[1]),
+                            rsrp: value(f[base + 1]), rsrq: value(f[base + 2]),
+                            sinr: value(f[base + 4]), rssi: value(f[base + 3]),
+                            bw: hasBw ? f[2].filter { $0.isNumber || $0 == "." } : "",
+                            type: isNR ? "5G" : "4G",
+                            isPrimary: false, isSecondary: secondary)
+        }
+    }
+    /// قراءة اختيارية: رفض المسار بـ100003 على الحديث لا يعني موت الجلسة،
+    /// فلا نعيد الدخول ولا نطرد المستخدم بسبب شاشة الخلايا.
+    private func getOptional(_ path: String) async -> String? {
+        try? await ensureSession()
+        do { return try await request(path: path) }
+        catch RouterError.sessionExpired(let code) where code == "100003" {
+            isLoggedIn = true   // الجلسة حية؛ المسار وحده مرفوض على هذا الإصدار
+            return nil
+        } catch { return nil }
+    }
     func neighborCells() async throws -> [CellInfo] {
         var cells: [CellInfo] = []
-        if let xml = try? await get("/api/device/nbrcellinfo") {
-            for b in Self.blocks("cell", in: xml) + Self.blocks("Cell", in: xml) {
-                let band = Self.shortBand(Self.tag("band", in: b) ?? "")
-                cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.dlEarfcn(Self.tag("earfcn", in: b) ?? ""),
-                                      band: band, rsrp: num("rsrp", in: b),
-                                      rsrq: num("rsrq", in: b), sinr: num("sinr", in: b), rssi: num("rssi", in: b),
-                                      bw: Self.tag("bandwidth", in: b) ?? Self.tag("bw", in: b) ?? "",
-                                      type: band.uppercased().hasPrefix("N") ? "5G" : "4G"))
+        if let xml = await getOptional("/api/device/nbrcellinfo") {
+            cells += Self.parseCellList(Self.tag("nbrcell_ltelist", in: xml), isNR: false, secondary: false)
+            cells += Self.parseCellList(Self.tag("nbrcell_nrlist", in: xml), isNR: true, secondary: false)
+        }
+        if let xml = await getOptional("/api/device/seccellinfo") {
+            let secs = Self.parseCellList(Self.tag("lteseccell_list", in: xml), isNR: false, secondary: true)
+                + Self.parseCellList(Self.tag("nrseccell_list", in: xml), isNR: true, secondary: true)
+            for sec in secs {
+                // قائمة المجاورة تشمل خلية الثانوي نفسها: علّمها بدل تكرارها
+                if let i = cells.firstIndex(where: { $0.pci == sec.pci && $0.earfcn == sec.earfcn && $0.type == sec.type }) {
+                    cells[i].isSecondary = true
+                    if cells[i].bw.isEmpty { cells[i].bw = sec.bw }
+                    if cells[i].sinr == nil { cells[i].sinr = sec.sinr }
+                } else { cells.append(sec) }
             }
         }
-        if let xml = try? await get("/api/device/seccellinfo") {
-            for b in Self.blocks("cell", in: xml) + Self.blocks("Cell", in: xml) {
-                let band = Self.shortBand(Self.tag("band", in: b) ?? "")
-                cells.append(CellInfo(pci: Self.tag("pci", in: b) ?? "", earfcn: Self.dlEarfcn(Self.tag("earfcn", in: b) ?? ""),
-                                      band: band, rsrp: num("rsrp", in: b),
-                                      rsrq: num("rsrq", in: b), sinr: num("sinr", in: b), rssi: num("rssi", in: b),
-                                      bw: Self.tag("bandwidth", in: b) ?? Self.tag("bw", in: b) ?? "",
-                                      type: band.uppercased().hasPrefix("N") ? "5G" : "4G",
-                                      isPrimary: false, isSecondary: true))
+        if cells.isEmpty {
+            // إن رفض الإصدار المسارين: اعرض خلايا الخدمة الحقيقية من الإشارة
+            // (أساسي/ثانوي 4G و5G) بدل جدول فارغ.
+            let s = try await signal()
+            if !s.pci.isEmpty || !s.earfcn.isEmpty {
+                cells.append(CellInfo(pci: s.pci, earfcn: s.earfcn, band: s.band, rsrp: s.rsrp,
+                                      rsrq: s.rsrq, sinr: s.sinr, rssi: s.rssi, bw: s.lteBw,
+                                      type: "4G", isPrimary: true))
+            }
+            if !s.secEarfcn.isEmpty {
+                cells.append(CellInfo(pci: s.secPci, earfcn: s.secEarfcn, band: s.secBand, rsrp: s.secRsrp,
+                                      rsrq: s.secRsrq, sinr: s.secSinr, rssi: s.secRssi, bw: s.secBw,
+                                      type: "4G", isSecondary: true))
+            }
+            if !s.nrPci.isEmpty || !s.nrEarfcn.isEmpty {
+                cells.append(CellInfo(pci: s.nrPci, earfcn: s.nrEarfcn, band: s.nrBand, rsrp: s.nrRsrp,
+                                      rsrq: s.nrRsrq, sinr: s.nrSinr, rssi: s.nrRssi, bw: s.nrBw,
+                                      type: "5G", isPrimary: true))
+            }
+            if !s.nrSecEarfcn.isEmpty {
+                cells.append(CellInfo(pci: s.nrSecPci, earfcn: s.nrSecEarfcn, band: s.nrSecBand, rsrp: s.nrSecRsrp,
+                                      rsrq: s.nrSecRsrq, sinr: s.nrSecSinr, rssi: s.nrSecRssi, bw: s.nrSecBw,
+                                      type: "5G", isSecondary: true))
             }
         }
-        return cells
+        return cells.sorted { ($0.rsrp ?? -999) > ($1.rsrp ?? -999) }
     }
     func connectedHosts() async throws -> [ConnectedHost] {
         var hosts: [ConnectedHost] = []

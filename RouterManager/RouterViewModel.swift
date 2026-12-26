@@ -269,7 +269,7 @@ final class RouterViewModel: ObservableObject {
         refreshing = false
     }
     private func refreshCellsInternal() async {
-        if let c = try? await client.neighborCells() {
+        if let c = try? await client.neighborCells(), !c.isEmpty {
             cells = c
             if let sec = c.first(where: { $0.isSecondary && $0.type == "4G" }) {
                 signal.secPci = sec.pci; signal.secRsrp = sec.rsrp; signal.secRsrq = sec.rsrq
