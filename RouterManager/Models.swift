@@ -41,7 +41,7 @@ struct DeviceInfo: Equatable {
     var deviceName = ""; var serial = ""; var imei = ""; var imsi = ""
     var hardwareVersion = ""; var softwareVersion = ""; var wanIP = ""
     var macAddress = ""; var uptime = ""
-    var operatorName = ""; var wanIPv6 = ""; var simStatus = ""
+    var operatorName = ""; var plmn = ""; var wanIPv6 = ""; var simStatus = ""
     var connectionStatus = ""; var cwmpStatus = ""; var updateStatus = ""
 }
 
@@ -90,7 +90,7 @@ struct BandOption: Identifiable, Hashable {
 }
 
 enum Bands {
-    static let lte: [BandOption] = [1, 3, 5, 7, 8, 20, 28, 32, 38, 40, 41, 42, 43].map { BandOption(number: $0, isNR: false) }
+    static let lte: [BandOption] = [1, 3, 5, 7, 8, 18, 19, 20, 26, 28, 32, 34, 38, 39, 40, 41, 42, 43].map { BandOption(number: $0, isNR: false) }
     static let nr: [BandOption] = [1, 3, 5, 7, 8, 20, 28, 38, 40, 41, 77, 78, 79].map { BandOption(number: $0, isNR: true) }
     static func mask(_ selected: Set<BandOption>) -> String {
         if selected.isEmpty { return "0" }
@@ -210,4 +210,27 @@ struct AppSettingsBackup: Codable {
     var savedCellLocks: [SavedCellLock] = []
     var selectedLTE: [Int] = []; var selectedNR: [Int] = []
     var displayMode: Int = 0; var autoConnect: Bool = true; var refreshSeconds: Int = 10
+}
+
+struct SignalSample: Identifiable {
+    var id = UUID(); var date = Date(); var signal: SignalInfo
+}
+/// ترددات شركات السعودية كما أعطاها فراس، تُعرض حسب شريحة المودم
+enum CarrierBands {
+    struct Carrier { var name: String; var lte: [(String,String)]; var nr: [(String,String)] }
+    static let nr5G: [(String,String)] = [("3500TDD","N78"),("3700TDD","N77"),("2300TDD","N40"),("2500TDD","N41")]
+    static func carrier(operatorName: String, plmn: String, imsi: String) -> Carrier? {
+        let op = operatorName.lowercased()
+        let code = plmn.isEmpty ? String(imsi.prefix(5)) : plmn
+        if op.contains("stc") || op.contains("الاتصالات") || code == "42001" {
+            return Carrier(name: "STC", lte: [("700FDD","B28"),("900FDD","B8"),("1800FDD","B3"),("2100FDD","B1"),("2300TDD","B40")], nr: nr5G)
+        }
+        if op.contains("mobily") || op.contains("موبايلي") || code == "42003" {
+            return Carrier(name: "Mobily", lte: [("800FDD","B20"),("1800FDD","B3"),("2100FDD","B1"),("2500TDD","B41"),("2600TDD","B38")], nr: nr5G)
+        }
+        if op.contains("zain") || op.contains("زين") || code == "42004" {
+            return Carrier(name: "Zain", lte: [("800FDD","B20"),("900FDD","B8"),("1800FDD","B3"),("2100FDD","B1"),("2600TDD","B38")], nr: nr5G)
+        }
+        return nil
+    }
 }

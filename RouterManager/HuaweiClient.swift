@@ -382,6 +382,8 @@ actor HuaweiClient {
             if d.wanIP.isEmpty { d.wanIP = Self.tag("WanIPAddress", in: plmn) ?? "" }
             d.operatorName = Self.tag("FullName", in: plmn) ?? Self.tag("ShortName", in: plmn)
                 ?? Self.tag("OperatorName", in: plmn) ?? ""
+            d.plmn = Self.tag("Numeric", in: plmn) ?? Self.tag("PLMN", in: plmn)
+                ?? Self.tag("Plmn", in: plmn) ?? ""
         }
         if let status = try? await get("/api/monitoring/status") {
             d.connectionStatus = Self.tag("ConnectionStatus", in: status) ?? ""

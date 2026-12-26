@@ -36,6 +36,11 @@ final class RouterViewModel: ObservableObject {
     @Published var dnsSecondary = ""
     @Published var savedCellLocks: [SavedCellLock] = []
     @Published var smsUnread = 0
+    @Published var hideSecondary = false
+    @Published var signalSamples: [SignalSample] = []
+    @Published var supportedLTE: [BandOption] = []
+    @Published var supportedNR: [BandOption] = []
+    @Published var homeVerified = false
 
     let client = HuaweiClient()
     private var pollTask: Task<Void, Never>?
@@ -71,6 +76,7 @@ final class RouterViewModel: ObservableObject {
         if refreshSeconds == 0 { refreshSeconds = 1 }
         language = defaults.string(forKey: "language") ?? "العربية"
         themeName = defaults.string(forKey: "themeName") ?? "غامق"
+        hideSecondary = defaults.bool(forKey: "hideSecondary")
         if let data = defaults.data(forKey: "blockedSites"),
            let v = try? JSONDecoder().decode([BlockedSite].self, from: data) { blockedSites = v }
         if let data = defaults.data(forKey: "parentalRules"),
@@ -96,6 +102,7 @@ final class RouterViewModel: ObservableObject {
         defaults.set(refreshSeconds, forKey: "refreshSeconds")
         defaults.set(language, forKey: "language")
         defaults.set(themeName, forKey: "themeName")
+        defaults.set(hideSecondary, forKey: "hideSecondary")
         if let data = try? JSONEncoder().encode(blockedSites) { defaults.set(data, forKey: "blockedSites") }
         if let data = try? JSONEncoder().encode(parentalRules) { defaults.set(data, forKey: "parentalRules") }
         if let data = try? JSONEncoder().encode(portRules) { defaults.set(data, forKey: "portRules") }
@@ -130,7 +137,7 @@ final class RouterViewModel: ObservableObject {
             try await client.connect(host: device.host, username: device.username, password: password)
             // قراءة إشارة واحدة فقط بعد الدخول: لا سيل طلبات يقطع الجلسة،
             // ولا «متصل» وهمي إن فشلت القراءة (يخرج خطؤها برمزه).
-            signal = try await client.signal()
+            signal = try await client.signal(); appendSample(signal)
             if let passwordOverride { Keychain.save(password: passwordOverride, for: device.id) }
             connected = true; statusMessage = "متصل"
             startPolling()
@@ -150,7 +157,7 @@ final class RouterViewModel: ObservableObject {
     func disconnect() async {
         pollTask?.cancel(); pollTask = nil
         await client.disconnect()
-        connected = false; statusMessage = "غير متصل"
+        connected = false; homeVerified = false; statusMessage = "غير متصل"
     }
     func startPolling() {
         pollTask?.cancel()
@@ -172,7 +179,7 @@ final class RouterViewModel: ObservableObject {
     private func refreshSignalInternal() async {
         do {
             let s = try await client.signal()
-            signal = s
+            signal = s; appendSample(s)
             if let v = s.nrRsrp ?? s.rsrp {
                 signalHistory.append(v)
                 if signalHistory.count > 120 { signalHistory.removeFirst(signalHistory.count - 120) }
@@ -186,6 +193,27 @@ final class RouterViewModel: ObservableObject {
             return
         } catch { }
         // لا طلب حركة مع كل استطلاع؛ الإشارة طلب واحد فقط
+    }
+    func appendSample(_ s: SignalInfo) {
+        signalSamples.append(SignalSample(signal: s))
+        let cutoff = Date().addingTimeInterval(-90)
+        signalSamples.removeAll { $0.date < cutoff }
+    }
+    func samples(lastSeconds: Int) -> [SignalSample] {
+        let cutoff = Date().addingTimeInterval(-TimeInterval(lastSeconds))
+        return signalSamples.filter { $0.date >= cutoff }
+    }
+    /// تحقق الرئيسية بعد الدخول: قراءات متباعدة هادئة، مرة واحدة لكل اتصال
+    func loadHomeVerification() async {
+        guard connected, !homeVerified, !busy else { return }
+        homeVerified = true
+        if let i = try? await client.deviceInfo() { info = i }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        guard connected else { return }
+        if let sup = await client.supportedBands() {
+            supportedLTE = sup.lte.sorted { $0.number < $1.number }
+            supportedNR = sup.nr.sorted { $0.number < $1.number }
+        }
     }
     /// تحديث الرئيسية: طلب إشارة واحد فقط، لا دفعة طلبات بعد الدخول تقطع الجلسة
     func refreshAll() async {
