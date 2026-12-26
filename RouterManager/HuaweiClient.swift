@@ -56,6 +56,7 @@ actor HuaweiClient {
             if !tokens.isEmpty { req.setValue(tokens.removeFirst(), forHTTPHeaderField: "__requestverificationtoken") }
         }
         if !sessionCookie.isEmpty { req.setValue(sessionCookie, forHTTPHeaderField: "Cookie") }
+        req.setValue("http://\(host)/html/index.html", forHTTPHeaderField: "Referer")
         if let body { req.httpBody = Data(body.utf8) }
         do {
             let (data, response) = try await session.data(for: req)
@@ -66,7 +67,7 @@ actor HuaweiClient {
                 // كتوكن واحد كان سبب 125003 في الطلب التالي.
                 if method == "POST", !text.contains("<error>"),
                    let header = http.value(forHTTPHeaderField: "__RequestVerificationToken") {
-                    tokens.append(contentsOf: header.split(separator: "#").map(String.init).filter { !$0.isEmpty })
+                    tokens.insert(contentsOf: header.split(separator: "#").map(String.init).filter { !$0.isEmpty }, at: 0)
                 }
                 // الكوكي يُلتقط عند الدخول فقط كما في الأندرويد؛ استبداله من
                 // أي رد لاحق كان يمسح جلسة المدير ويقطع الاتصال.
@@ -228,9 +229,9 @@ actor HuaweiClient {
         let signature = Crypto.hmacSHA256(key: Data(authMessage.utf8), message: storedKey)
         let proof = Crypto.hex(Crypto.xor(clientKey, signature))
         // لا fetchSesTok هنا: جلسة جديدة تمسح حالة التحدي المرتبطة بالجلسة الحالية
-        // بدون loginflag: إضافته في 1.6 منعت الدخول أبداً على جهاز فراس (125003)،
-        // وبدونها كانت النسخة السابقة تدخل فعلياً؛ نرجع لطريقة الدخول الشغالة.
-        let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce></request>"
+        // loginflag=2 كما في الأندرويد المفكوك بالضبط؛ فشل 1.6 كان مع إرسال
+        // قيمة التوكن كاملة بـ# وقتها، وقد أُصلح ذلك بقائمة التوكنات.
+        let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce><loginflag>2</loginflag></request>"
         let xml2: String
         do {
             xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2)

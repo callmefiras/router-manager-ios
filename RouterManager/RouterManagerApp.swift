@@ -28,7 +28,7 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.bottom, 58)
+            .padding(.bottom, 52)
             floatingBar
         }
         .background(Color.black)
@@ -55,7 +55,7 @@ struct ContentView: View {
             }
             .foregroundStyle(tab == index ? color : .gray)
             .padding(.horizontal, tab == index ? 14 : 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
             .background(tab == index ? color.opacity(0.15) : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16)
