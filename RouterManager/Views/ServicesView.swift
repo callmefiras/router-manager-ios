@@ -11,11 +11,12 @@ struct ServicesView: View {
     @State private var upnpOn = false
     @State private var portsOn = false
     @State private var togglesLoaded = false
+    @State private var showDNS = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
                     Color.clear.frame(height: 0)
                         .task {
                             if vm.connected {
@@ -37,9 +38,9 @@ struct ServicesView: View {
                             HStack(spacing: 8) {
                                 tileButton("location.fill", "تغيير IP",
                                            vm.info.wanIP.isEmpty ? "" : "IP : \(vm.info.wanIP)", Theme.accent) { confirmIP = true }
-                                navTile("square.grid.2x2.fill", "تغيير DNS",
-                                        vm.dnsPrimary.isEmpty ? "" : "DNS : \(vm.dnsPrimary) || \(vm.dnsSecondary)",
-                                        Theme.purple) { DNSView() }
+                                tileButton("square.grid.2x2.fill", "تغيير DNS",
+                                           vm.dnsPrimary.isEmpty ? "" : "DNS : \(vm.dnsPrimary) || \(vm.dnsSecondary)",
+                                           Theme.purple) { showDNS = true }
                                 tileButton("iphone.gen3", "إصلاح IMEI",
                                            "إصلاح هوية الجهاز عند فقدانه بسبب تحديث خاطئ",
                                            Color(red: 1.0, green: 0.45, blue: 0.65)) { showIMEI = true }
@@ -58,7 +59,7 @@ struct ServicesView: View {
                                                 .font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
                                         }
                                         Spacer(minLength: 0)
-                                    }.padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 84)
+                                    }.padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 112)
                                         .background(Theme.card2.opacity(0.55))
                                         .clipShape(RoundedRectangle(cornerRadius: 13))
                                         .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.10)))
@@ -83,23 +84,23 @@ struct ServicesView: View {
                             }
                         }
                     }
-                    section("التحكم المتقدم", "advance", icon: "globe") { grid {
-                        navTile("message.fill", "إدارة رسائل SMS", "", Theme.green) { SMSView() }
-                        navTile("person.2.fill", "إدارة الأجهزة المرتبطة", "", Theme.accent) { HostsView() }
-                        navTile("shield.fill", "حظر المواقع", "", Theme.red) { BlockedSitesView() }
-                        navTile("person.badge.shield.checkmark.fill", "التحكم الأسري", "", Theme.orange) { ParentalView() }
+                    section("التحكم المتقدم", "advance", icon: "globe") { grid(columns: 2) {
+                        navTile("message.fill", "إدارة رسائل SMS", "قراءة الرسائل النصية أو حذفها أو إرسال رسائل نصية بسهولة تامة", Theme.green, height: 108) { SMSView() }
+                        navTile("person.2.fill", "إدارة الأجهزة المرتبطة", "إدارة الأجهزة المرتبطة مع تمكينها من الوصول للإنترنت أو إلغاء الوصول لجهاز أو عدة أجهزة", Theme.purple, height: 108) { HostsView() }
+                        navTile("shield.fill", "حظر المواقع", "يمكنك حظر موقع أو عدة مواقع لجهاز أو عدة أجهزة", Theme.red, height: 108) { BlockedSitesView() }
+                        navTile("person.badge.shield.checkmark.fill", "التحكم الأسري", "إدارة الأجهزة المتصلة بالجهاز وحظرها من الاستخدام", Theme.purple, height: 108) { ParentalView() }
                         } }
                     section("تحسين الألعاب", "GAMETURBO", icon: "gamecontroller.fill") { grid {
                         // مباشرة سريع بدون صفحة مثل الأصلي: لمسة تشغّل/توقف وإشعار 5 ثواني
                         tileButton("gamecontroller.fill", "وضع تسريع الألعاب",
-                                   gameTurboOn ? "يعمل" : "متوقف", Theme.purple) { toggleGameTurbo() }
+                                   gameTurboOn ? "تفعيل وضع تسريع الألعاب للحصول على استجابة وتجربة لعب أكثر استجابة بإعطاء أولوية للألعاب" : "تفعيل وضع تسريع الألعاب للحصول على استجابة وتجربة لعب أكثر استجابة بإعطاء أولوية للألعاب", Theme.cyan, height: 140) { toggleGameTurbo() }
                         tileButton("arrow.left.arrow.right", "UPnP",
-                                   upnpOn ? "يعمل" : "متوقف", Theme.accent) { toggleUPnP() }
+                                   upnpOn ? "تسمح خدمة التوصيل والتشغيل العامة لأجهزة (UPnP) بإنشاء اتصال تلقائي من خلال إعادة توجيه المنافذ" : "تسمح خدمة التوصيل والتشغيل العامة لأجهزة (UPnP) بإنشاء اتصال تلقائي من خلال إعادة توجيه المنافذ", Theme.purple, height: 140) { toggleUPnP() }
                         tileButton("arrow.triangle.branch", "تفعيل منافذ مخصصة",
-                                   portsOn ? "تعمل" : "متوقفة", Theme.green) { togglePorts() }
+                                   portsOn ? "تفعيل المنافذ (Port Forwarding) يفتح مساراً مباشراً في الراوتر لوصول بيانات اللعبة إلى جهازك دون أن يحظرها جدار الحماية" : "تفعيل المنافذ (Port Forwarding) يفتح مساراً مباشراً في الراوتر لوصول بيانات اللعبة إلى جهازك دون أن يحظرها جدار الحماية", Theme.red, height: 140) { togglePorts() }
                         } }
                     section("إجراءات الجهاز", "DEVICE ACTIONS", icon: "power") { grid {
-                        tileButton("arrow.clockwise", "إعادة تشغيل", "", Theme.orange) {
+                        tileButton("arrow.clockwise", "إعادة التشغيل", "", Theme.red, height: 102) {
                             processing = true
                             Task {
                                 await vm.run("جارٍ إعادة التشغيل…") {
@@ -109,13 +110,13 @@ struct ServicesView: View {
                                 processing = false
                             }
                         }
-                        tileButton("arrow.counterclockwise", "إعادة تعيين الإعدادات", "", Theme.red) {
+                        tileButton("arrow.counterclockwise", "اعادة تعيين الإعدادات", "", Theme.accent, height: 102) {
                             Task { await vm.run("جارٍ إعادة تعيين الإعدادات…") {
                                 try await vm.client.resetSettings()
                                 return "أُرسل أمر إعادة تعيين الإعدادات"
                             } }
                         }
-                        tileButton("power", "إيقاف التشغيل", "غير مدعوم عن بعد", .gray) {
+                        tileButton("power", "إيقاف التشغيل", "", Theme.orange, height: 102) {
                             vm.statusMessage = "هذا المودم لا يدعم الإيقاف عن بعد من واجهته؛ أوقفه من زر الجهاز."
                         }
                         } }
@@ -124,11 +125,12 @@ struct ServicesView: View {
                         navTile("checkmark.seal.fill", "تطبيق الإعدادات", "", Theme.green) { ApplySettingsView() }
                         navTile("book.fill", "الشروحات", "", Theme.purple) { GuidesView() }
                         } }
-                }.padding(.horizontal, 8).padding(.vertical, 6)
+                }.padding(.horizontal, 5).padding(.vertical, 6)
             }.scrollIndicators(.hidden)
             .background(Theme.bg)
             .navigationBarHidden(true)
             .overlay { if processing || vm.busy { ProcessingOverlay() } }
+            .overlay { if showDNS { DNSView { showDNS = false } } }
             .overlay {
                 if confirmIP {
                     AppDialog(title: "هل تريد بالتأكيد اعادة تعيين IP",
@@ -210,29 +212,35 @@ struct ServicesView: View {
     private func section<Content: View>(_ ar: String, _ en: String, icon: String = "globe",
                                         @ViewBuilder content: () -> Content) -> some View {
         Card {
-            VStack(spacing: 9) {
+            VStack(spacing: 10) {
                 SectionTitle(ar: ar, en: en, icon: icon)
                 content()
             }
         }
     }
-    private func grid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
+    private func grid<Content: View>(columns: Int = 3,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns),
                   spacing: 8) { content() }
     }
     private func navTile<Dest: View>(_ icon: String, _ title: String, _ sub: String,
-                                     _ color: Color, @ViewBuilder dest: () -> Dest) -> some View {
-        NavigationLink { dest() } label: { ServiceTile(icon: icon, title: title, subtitle: sub, color: color) }
-            .buttonStyle(.plain)
+                                     _ color: Color, height: CGFloat = 112,
+                                     @ViewBuilder dest: () -> Dest) -> some View {
+        NavigationLink { dest() } label: {
+            ServiceTile(icon: icon, title: title, subtitle: sub, color: color, height: height)
+        }.buttonStyle(.plain)
     }
     private func tileButton(_ icon: String, _ title: String, _ sub: String,
-                            _ color: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) { ServiceTile(icon: icon, title: title, subtitle: sub, color: color) }
-            .buttonStyle(.plain)
+                            _ color: Color, height: CGFloat = 112,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ServiceTile(icon: icon, title: title, subtitle: sub, color: color, height: height)
+        }.buttonStyle(.plain)
     }
 }
 
 struct DNSView: View {
+    var onClose: (() -> Void)? = nil
     @EnvironmentObject var vm: RouterViewModel
     @State private var manual = true
     @State private var primary = ""; @State private var secondary = ""
@@ -253,97 +261,20 @@ struct DNSView: View {
     }
 
     var body: some View {
-        AppScreen(title: "تغيير DNS", subtitle: "DNS SETTINGS") {
-                Card {
-                    VStack(spacing: 8) {
-                        HStack {
-                            Text("إعدادات DNS").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                            Spacer()
-                            Button {
-                                Task { await testAll() }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "arrow.clockwise").font(.system(size: 10, weight: .bold))
-                                    Text(testingAll ? "يختبر…" : "إعادة اختبار").font(.system(size: 10, weight: .bold))
-                                }.foregroundStyle(Theme.green)
-                                    .padding(.horizontal, 8).frame(height: 24)
-                                    .background(Theme.green.opacity(0.10))
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(Theme.green.opacity(0.5)))
-                            }.buttonStyle(.plain).disabled(testingAll)
-                        }
-                        AppSegmented(options: [("تلقائي", false), ("يدوي", true)],
-                                     selection: $manual, color: Theme.purple)
-                        if manual {
-                            ForEach(NetTools.dnsPresets, id: \.name) { preset in
-                                providerRow(preset)
-                            }
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("Primary").font(.system(size: 10)).foregroundStyle(.gray)
-                                    TextField("1.1.1.1", text: $primary)
-                                        .font(.system(size: 12)).keyboardType(.decimalPad)
-                                        .autocorrectionDisabled()
-                                        .padding(.horizontal, 8).frame(height: 34)
-                                        .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 9))
-                                        .overlay(RoundedRectangle(cornerRadius: 9)
-                                            .stroke(isValidIP(primary) || primary.isEmpty
-                                                    ? Color.white.opacity(0.10) : Theme.red.opacity(0.7)))
-                                }
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("Secondary").font(.system(size: 10)).foregroundStyle(.gray)
-                                    TextField("1.0.0.1", text: $secondary)
-                                        .font(.system(size: 12)).keyboardType(.decimalPad)
-                                        .autocorrectionDisabled()
-                                        .padding(.horizontal, 8).frame(height: 34)
-                                        .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 9))
-                                        .overlay(RoundedRectangle(cornerRadius: 9)
-                                            .stroke(isValidIP(secondary) || secondary.isEmpty
-                                                    ? Color.white.opacity(0.10) : Theme.red.opacity(0.7)))
-                                }
-                            }
-                            Text("مخصص: اكتب Primary/Secondary أو اختر مزوداً فوق")
-                                .font(.system(size: 10)).foregroundStyle(.gray)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            Text("تلقائي (ISP): المودم يأخذ DNS من المشغّل"
-                                 + (loadedPrimary.isEmpty ? "" : " — الحالي \(loadedPrimary)"))
-                                .font(.system(size: 11)).foregroundStyle(.gray)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        HStack(spacing: 8) {
-                            Button("إلغاء") {
-                                manual = loadedManual; primary = loadedPrimary; secondary = loadedSecondary
-                                vm.statusMessage = "أُلغي التعديل، رجعنا لقيم المودم الحالية"
-                            }.font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                                .frame(maxWidth: .infinity).frame(height: 36)
-                                .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.14)))
-                            Button("تطبيق") {
-                                Task {
-                                    await vm.run("جارٍ تغيير DNS المودم…") {
-                                        let d = try await vm.client.setDNS(
-                                            primary: manual ? primary.trimmingCharacters(in: .whitespaces) : "",
-                                            secondary: manual ? secondary.trimmingCharacters(in: .whitespaces) : "")
-                                        vm.dnsPrimary = d.primary; vm.dnsSecondary = d.secondary
-                                        loadedManual = manual; loadedPrimary = d.primary; loadedSecondary = d.secondary
-                                        if manual { primary = d.primary; secondary = d.secondary }
-                                        return manual ? "تم تطبيق DNS فعلياً: \(d.primary) / \(d.secondary)"
-                                                      : "رجع DNS لتلقائي ISP: \(d.primary)"
-                                    }
-                                }
-                            }.font(.system(size: 12, weight: .bold)).foregroundStyle(.black)
-                                .frame(maxWidth: .infinity).frame(height: 36)
-                                .background(canApply ? Theme.green : Theme.green.opacity(0.35))
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .disabled(!canApply)
-                        }.buttonStyle(.plain)
-                        if !vm.statusMessage.isEmpty {
-                            Text(vm.statusMessage).font(.system(size: 10)).foregroundStyle(.gray)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+        Group {
+            if let onClose {
+                ZStack {
+                    Color.black.opacity(0.72).ignoresSafeArea().onTapGesture { onClose() }
+                    ScrollView { content.padding(16) }
+                        .frame(maxWidth: 370, maxHeight: 760)
+                        .background(Theme.card)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.14)))
+                        .padding(.horizontal, 14)
                 }
+            } else {
+                AppScreen(title: "تغيير DNS", subtitle: "DNS SETTINGS") { Card { content } }
+            }
         }
         .task {
             if vm.connected, let d = try? await vm.client.dnsMode() {
@@ -352,6 +283,167 @@ struct DNSView: View {
                 loadedPrimary = d.primary; loadedSecondary = d.secondary
             }
             await testAll()
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "list.bullet").font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white).frame(width: 44, height: 44)
+                    .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("إعدادات DNS").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                    HStack(spacing: 5) {
+                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
+                        Text("DNS MANAGEMENT").font(.system(size: 10)).foregroundStyle(.gray)
+                    }
+                }
+                Spacer()
+                Text("DNS").font(.system(size: 11, weight: .bold)).foregroundStyle(.gray)
+                    .padding(.horizontal, 10).frame(height: 28)
+                    .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 9))
+            }
+            HStack(spacing: 10) {
+                modeCard("تلقائي", "ISP DNS", "square.grid.2x2.fill", !manual) { manual = false }
+                modeCard("يدوي", "DNS مخصص", "gearshape.fill", manual) { manual = true }
+            }
+            if manual {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("مزودو DNS").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                        Text("PING • ms").font(.system(size: 10)).foregroundStyle(.gray)
+                    }
+                    Spacer()
+                    Button { Task { await testAll() } } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .bold))
+                            Text(testingAll ? "جارٍ الاختبار…" : "إعادة الاختبار")
+                                .font(.system(size: 11, weight: .bold))
+                        }.foregroundStyle(.gray).padding(.horizontal, 10).frame(height: 30)
+                            .background(Theme.card2).clipShape(Capsule())
+                    }.buttonStyle(.plain).disabled(testingAll)
+                }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(NetTools.dnsPresets, id: \.name) { preset in providerCard(preset) }
+                    }
+                }.scrollIndicators(.hidden)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("DNS مخصص").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    customField("Primary DNS", $primary)
+                    customField("Secondary DNS", $secondary)
+                }
+            }
+            Divider().overlay(Color.white.opacity(0.18))
+            HStack(spacing: 10) {
+                Button("إلغاء") {
+                    manual = loadedManual; primary = loadedPrimary; secondary = loadedSecondary
+                    onClose?()
+                }.font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                Button("تطبيق DNS") {
+                    Task {
+                        await vm.run("جارٍ تغيير DNS المودم…") {
+                            let d = try await vm.client.setDNS(
+                                primary: manual ? primary.trimmingCharacters(in: .whitespaces) : "",
+                                secondary: manual ? secondary.trimmingCharacters(in: .whitespaces) : "")
+                            vm.dnsPrimary = d.primary; vm.dnsSecondary = d.secondary
+                            loadedManual = manual; loadedPrimary = d.primary; loadedSecondary = d.secondary
+                            if manual { primary = d.primary; secondary = d.secondary }
+                            return manual ? "تم تطبيق DNS فعلياً: \(d.primary) / \(d.secondary)"
+                                          : "رجع DNS لتلقائي ISP: \(d.primary)"
+                        }
+                        onClose?()
+                    }
+                }.font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.green)
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .background(Theme.green.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(Theme.green.opacity(0.65)))
+                    .disabled(!canApply).opacity(canApply ? 1 : 0.45)
+            }.buttonStyle(.plain)
+            if !vm.statusMessage.isEmpty {
+                Text(vm.statusMessage).font(.system(size: 10)).foregroundStyle(.gray)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func modeCard(_ title: String, _ sub: String, _ icon: String,
+                          _ selected: Bool, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            ZStack(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Image(systemName: icon).font(.system(size: 22)).foregroundStyle(.gray)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    Spacer(minLength: 0)
+                    Text(title).font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    Text(sub).font(.system(size: 11)).foregroundStyle(.gray)
+                }
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 24)).foregroundStyle(Theme.accent)
+                }
+            }
+            .padding(12).frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
+            .background(selected ? Theme.accent.opacity(0.08) : Theme.card2.opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .stroke(selected ? Theme.accent : Color.white.opacity(0.10), lineWidth: selected ? 1.5 : 1))
+        }.buttonStyle(.plain)
+    }
+
+    private func providerCard(_ preset: (name: String, primary: String, secondary: String)) -> some View {
+        let selected = primary == preset.primary && secondary == preset.secondary
+        return Button {
+            manual = true; primary = preset.primary; secondary = preset.secondary
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(preset.name).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                    } else if fastestName == preset.name {
+                        Text("الأسرع").font(.system(size: 9, weight: .bold)).foregroundStyle(.black)
+                            .padding(.horizontal, 5).frame(height: 16)
+                            .background(Theme.green).clipShape(Capsule())
+                    }
+                }
+                Text(preset.primary).font(.system(size: 11)).foregroundStyle(.gray)
+                Text(preset.secondary).font(.system(size: 11)).foregroundStyle(.gray)
+                Spacer(minLength: 0)
+                if testing.contains(preset.name) {
+                    AppSpinner(size: 18, color: Theme.cyan)
+                } else {
+                    Text(pings[preset.name].map { String(format: "%.0f ms", $0) } ?? "لا رد")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(pings[preset.name] == nil ? Theme.red : Theme.green)
+                }
+            }
+            .padding(11).frame(width: 122, height: 112, alignment: .leading)
+            .background(selected ? Theme.accent.opacity(0.08) : Theme.card2.opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .stroke(selected ? Theme.accent : Color.white.opacity(0.10), lineWidth: selected ? 1.5 : 1))
+        }.buttonStyle(.plain)
+    }
+
+    private func customField(_ label: String, _ text: Binding<String>) -> some View {
+        HStack(spacing: 10) {
+            Text(label).font(.system(size: 12)).foregroundStyle(.gray)
+                .frame(width: 92, alignment: .leading)
+            TextField("", text: text)
+                .font(.system(size: 13)).foregroundStyle(.white)
+                .keyboardType(.decimalPad).autocorrectionDisabled()
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, 12).frame(height: 48)
+                .background(Theme.card2.opacity(0.55))
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11)
+                    .stroke(isValidIP(text.wrappedValue) || text.wrappedValue.isEmpty
+                            ? Color.white.opacity(0.12) : Theme.red.opacity(0.7)))
         }
     }
 
@@ -772,6 +864,90 @@ struct CellLockView: View {
                 }
             }
         }
+    }
+}
+
+
+/// وضع الشبكة ينفتح داخل الرئيسية مثل الأصلي
+struct NetworkPanelView: View {
+    @EnvironmentObject var vm: RouterViewModel
+    @State private var selected: NetworkMode = .auto
+    @State private var showPresets = false
+    private let modes: [(NetworkMode, String)] = [
+        (.auto, "5G (SA/NSA)"), (.only5G, "5G SA"), (.prefer5G, "5G NSA"), (.only4G, "4G only")
+    ]
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                ForEach(modes, id: \.0) { mode, label in
+                    Button { selected = mode } label: {
+                        Text(label).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .foregroundStyle(selected == mode ? Theme.accent : .gray)
+                            .frame(maxWidth: .infinity).frame(height: 42)
+                            .background(selected == mode ? Color.white.opacity(0.92) : Theme.card2)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12)
+                                .stroke(selected == mode ? Theme.accent : Color.white.opacity(0.18)))
+                    }.buttonStyle(.plain)
+                }
+            }
+            if showPresets {
+                HStack(spacing: 8) {
+                    preset("5G (SA/NSA)", .auto)
+                    preset("5G SA", .only5G)
+                    preset("4G only", .only4G)
+                }
+            }
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { showPresets.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "list.bullet").font(.system(size: 12, weight: .bold))
+                        Text("عرض المثبت مسبقاً").font(.system(size: 12, weight: .bold))
+                    }.foregroundStyle(Theme.cyan)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(Theme.cyan.opacity(0.10))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.cyan.opacity(0.55)))
+                }.buttonStyle(.plain)
+                Button {
+                    Task {
+                        await vm.run("جارٍ تغيير وضع الشبكة…") {
+                            try await vm.client.setNetworkMode(selected)
+                            return "وضع الشبكة: \(selected.title)"
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 14, weight: .bold))
+                        Text("تطبيق").font(.system(size: 12, weight: .bold))
+                    }.foregroundStyle(Theme.accent)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(Theme.accent.opacity(0.10))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.65)))
+                }.buttonStyle(.plain).disabled(!vm.connected || vm.busy)
+            }
+        }
+        .padding(10)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Theme.accent.opacity(0.55)))
+        .task {
+            if vm.connected, let bands = try? await vm.client.currentBands(),
+               let mode = NetworkMode(rawValue: bands.mode) { selected = mode }
+        }
+    }
+    private func preset(_ title: String, _ mode: NetworkMode) -> some View {
+        Button(title) { selected = mode; showPresets = false }
+            .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.cyan)
+            .frame(maxWidth: .infinity).frame(height: 34)
+            .background(Theme.cyan.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.cyan.opacity(0.5)))
+            .buttonStyle(.plain)
     }
 }
 

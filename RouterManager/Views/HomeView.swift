@@ -7,6 +7,9 @@ struct HomeView: View {
     @State private var showAntenna = false
     @State private var showInfo = false
     @State private var showBands = false
+    @State private var showSpeed = false
+    @State private var showNetwork = false
+    @State private var showVerification = true
     @State private var revealed: Set<String> = []
     @State private var processing = false
 
@@ -17,8 +20,9 @@ struct HomeView: View {
                     topCard
                     if showBands { BandsPanelView() }
                     if showInfo { deviceInfoPanel }
+                    if showSpeed { SpeedPanelView() }
+                    if showNetwork { NetworkPanelView() }
                     activeBands
-                    if vm.connected { verificationCards; carrierCard; supportedCard }
                 }.padding(.horizontal, 5).padding(.vertical, 4)
             }.scrollIndicators(.hidden)
             .background(Theme.bg)
@@ -28,7 +32,7 @@ struct HomeView: View {
             .overlay { if processing { ProcessingOverlay() } }
             .task { await vm.autoConnectOnce() }
             .onChange(of: vm.connected) { on in
-                if on { Task { await vm.loadHomeVerification() } }
+                if on { showVerification = true; Task { await vm.loadHomeVerification() } }
             }
         }
     }
@@ -36,14 +40,14 @@ struct HomeView: View {
     // الشريط العلوي والأزرار السريعة في بطاقة واحدة مثل الأصلي
     private var topCard: some View {
         Card {
-            VStack(spacing: 8) {
+            VStack(spacing: 7) {
                 HStack(spacing: 7) {
                     Image(systemName: "wifi.router.fill")
                         .font(.system(size: 17)).foregroundStyle(.gray)
                     TextField("admin", text: .constant(vm.selected?.username ?? "admin"))
                         .font(.subheadline).foregroundStyle(.gray)
                         .multilineTextAlignment(.trailing)
-                        .padding(.horizontal, 10).frame(height: 38)
+                        .padding(.horizontal, 10).frame(height: 36)
                         .background(Theme.card2)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10)))
@@ -55,7 +59,7 @@ struct HomeView: View {
                         Image(systemName: vm.connected ? "burst.fill" : "power")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(vm.connected ? Theme.red : Theme.green)
-                            .frame(width: 38, height: 38)
+                            .frame(width: 36, height: 36)
                             .background((vm.connected ? Theme.red : Theme.green).opacity(0.16))
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                             .overlay(RoundedRectangle(cornerRadius: 14)
@@ -64,7 +68,7 @@ struct HomeView: View {
                     Button { showAddDevice = true } label: {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 17)).foregroundStyle(Theme.cyan)
-                            .frame(width: 38, height: 38)
+                            .frame(width: 36, height: 36)
                             .background(Theme.cyan.opacity(0.13))
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.cyan.opacity(0.40)))
@@ -75,14 +79,14 @@ struct HomeView: View {
                         SecureField("كلمة مرور صفحة الراوتر", text: $password)
                             .textContentType(.password).autocorrectionDisabled()
                             .font(.subheadline).foregroundStyle(.white)
-                            .padding(.horizontal, 12).frame(height: 38)
+                            .padding(.horizontal, 12).frame(height: 36)
                             .background(Theme.card2)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10)))
                         Button(vm.busy ? "جارٍ…" : "اتصال") {
                             Task { await vm.connect(passwordOverride: password.isEmpty ? nil : password) }
                         }.font(.subheadline.bold()).foregroundStyle(.white)
-                            .padding(.horizontal, 18).frame(height: 38)
+                            .frame(width: 72).frame(height: 36)
                             .background(Theme.green)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .disabled(vm.busy)
@@ -95,6 +99,7 @@ struct HomeView: View {
                 Divider().overlay(Color.white.opacity(0.15))
                 HStack(spacing: 8) {
                     Button {
+                        showVerification = false
                         showInfo.toggle()
                         if showInfo && vm.connected { Task { await vm.refreshInfo() } }
                     } label: {
@@ -102,8 +107,12 @@ struct HomeView: View {
                                     top: vm.info.deviceName.isEmpty ? (vm.selected?.model ?? "") : vm.info.deviceName,
                                     color: .gray, highlighted: showInfo)
                     }
-                    NavigationLink { SpeedView() } label: {
-                        quickButton(icon: "gauge.with.needle", title: "قياس السرعة", top: "", color: .gray)
+                    Button {
+                        showVerification = false
+                        withAnimation(.easeInOut(duration: 0.2)) { showSpeed.toggle() }
+                    } label: {
+                        quickButton(icon: "gauge.with.needle", title: "قياس السرعة", top: "",
+                                    color: Theme.green, highlighted: showSpeed)
                     }
                     Button {
                         processing = true
@@ -118,13 +127,18 @@ struct HomeView: View {
                 }.buttonStyle(.plain)
                 HStack(spacing: 8) {
                     Button {
+                        showVerification = false
                         withAnimation(.easeInOut(duration: 0.2)) { showBands.toggle() }
                     } label: {
                         quickButton(icon: "slider.horizontal.3", title: "إدارة الترددات", top: "",
                                     color: Theme.cyan, highlighted: showBands)
                     }
-                    NavigationLink { NetworkModeView() } label: {
-                        quickButton(icon: nil, title: "وضع الشبكة", top: "5G ⇄ 4G", color: .gray)
+                    Button {
+                        showVerification = false
+                        withAnimation(.easeInOut(duration: 0.2)) { showNetwork.toggle() }
+                    } label: {
+                        quickButton(icon: nil, title: "وضع الشبكة", top: "5G ⇄ 4G",
+                                    color: Theme.accent, highlighted: showNetwork)
                     }
                 }.buttonStyle(.plain)
             }
@@ -148,7 +162,7 @@ struct HomeView: View {
             }
             Text(title).font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(highlighted ? Theme.cyan : .white).lineLimit(1)
-        }.frame(maxWidth: .infinity).frame(height: 42)
+        }.frame(maxWidth: .infinity).frame(height: 40)
             .background(highlighted ? Theme.cyan.opacity(0.10) : Theme.card2)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14)
@@ -161,16 +175,11 @@ struct HomeView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "scope").font(.system(size: 15, weight: .bold))
                         .foregroundStyle(Theme.purple)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 30, height: 30)
                         .background(Theme.purple.opacity(0.16))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                    Text("الترددات النشطة").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    Text("الترددات النشطة").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
                     Spacer()
-                    Button(vm.hideSecondary ? "إظهار الثانوي" : "إخفاء الثانوي") {
-                        vm.hideSecondary.toggle(); vm.persist()
-                    }.font(.caption.bold()).foregroundStyle(.gray)
-                        .padding(.horizontal, 7).frame(height: 26)
-                        .overlay(Capsule().stroke(Color.gray.opacity(0.5)))
                     bandBadge("4G+", Theme.green)
                     bandBadge("5G+", Theme.purple)
                     Button("تنشيط الدمج") {
@@ -179,13 +188,14 @@ struct HomeView: View {
                             return "أُعيد تطبيق الترددات لتنشيط الدمج"
                         } }
                     }.font(.caption.bold()).foregroundStyle(Theme.cyan)
-                        .padding(.horizontal, 8).frame(height: 26)
+                        .padding(.horizontal, 10).frame(height: 28)
                         .background(Theme.cyan.opacity(0.10))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.cyan.opacity(0.55)))
                         .disabled(!vm.connected || vm.busy)
                 }
                 Divider().overlay(Color.white.opacity(0.15))
+                if vm.connected && showVerification { verificationCards; supportedCard }
                 SignalDisplayView(signal: vm.signal, mode: vm.displayMode,
                                   hidden: vm.hidden(for: vm.displayMode),
                                   bothBands: vm.displayMode == .gauges, hideSecondary: vm.hideSecondary,
@@ -246,20 +256,25 @@ struct HomeView: View {
         }
     }
     private func verifyCard(_ title: String, _ lines: [String], _ ok: Bool) -> some View {
-        Card {
-            HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 12) {
                 Image(systemName: ok ? "checkmark" : "xmark")
                     .font(.system(size: 15, weight: .bold)).foregroundStyle(ok ? Theme.green : Theme.red)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 42, height: 42)
                     .background((ok ? Theme.green : Theme.red).opacity(0.15))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                    ForEach(lines, id: \.self) { Text("• \($0)").font(.system(size: 12)).foregroundStyle(.gray) }
+                    Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    ForEach(lines, id: \.self) { Text("• \($0)").font(.system(size: 13)).foregroundStyle(.white.opacity(0.85)) }
                 }
                 Spacer(minLength: 0)
-            }
         }
+        .padding(15)
+        .background(Color(red: 0.105, green: 0.145, blue: 0.21))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(ok ? Theme.green : Theme.red).frame(width: 5)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
     private var verificationCards: some View {
         VStack(spacing: 8) {
@@ -294,22 +309,25 @@ struct HomeView: View {
     private var supportedCard: some View {
         Group {
             if !vm.supportedLTE.isEmpty || !vm.supportedNR.isEmpty {
-                Card {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("الترددات المدعومة في جهازك")
-                            .font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.cyan)
+                VStack(alignment: .leading, spacing: 12) {
+                        Text("تحديث جهازك يحتوي على تثبيت تردد أساسي وثانوي بشكل كامل")
+                            .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                         if !vm.supportedLTE.isEmpty {
                             Text("LTE Supported Bands (\(vm.supportedLTE.count)): "
                                  + vm.supportedLTE.map(\.label).joined(separator: ", "))
-                                .font(.system(size: 12)).foregroundStyle(.white)
+                                .font(.system(size: 13)).foregroundStyle(.white.opacity(0.9))
                         }
                         if !vm.supportedNR.isEmpty {
                             Text("NR Supported Bands (\(vm.supportedNR.count)): "
                                  + vm.supportedNR.map(\.label).joined(separator: ", "))
-                                .font(.system(size: 12)).foregroundStyle(.white)
+                                .font(.system(size: 13)).foregroundStyle(.white.opacity(0.9))
                         }
-                    }
                 }
+                .padding(15)
+                .background(Color(red: 0.105, green: 0.145, blue: 0.21))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay(alignment: .trailing) { Rectangle().fill(Theme.green).frame(width: 5) }
+                .clipShape(RoundedRectangle(cornerRadius: 16))
             }
         }
     }
@@ -317,7 +335,7 @@ struct HomeView: View {
         HStack(spacing: 5) {
             Text(title).font(.caption.bold()).foregroundStyle(color)
             Circle().fill(color).frame(width: 6, height: 6)
-        }.padding(.horizontal, 8).frame(height: 28)
+        }.padding(.horizontal, 9).frame(height: 24)
             .background(color.opacity(0.13))
             .clipShape(RoundedRectangle(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(color.opacity(0.5)))
@@ -534,7 +552,7 @@ struct BandsPanelView: View {
                         Image(systemName: "square").font(.system(size: 13))
                         Text("تحديد الكل").font(.system(size: 12, weight: .bold))
                     }.foregroundStyle(.white)
-                        .frame(maxWidth: .infinity).frame(height: 40)
+                        .frame(maxWidth: .infinity).frame(height: 42)
                         .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.35)))
                 }.buttonStyle(.plain)
@@ -626,7 +644,7 @@ struct BandsPanelView: View {
                 Image(systemName: "square.grid.2x2.fill").font(.system(size: 11))
                 Text(title).font(.system(size: 12, weight: .bold))
             }.foregroundStyle(active ? color : .gray)
-                .frame(maxWidth: .infinity).frame(height: 40)
+                .frame(maxWidth: .infinity).frame(height: 42)
                 .background(active ? color.opacity(0.10) : Theme.card2)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12)
@@ -659,7 +677,7 @@ struct BandsPanelView: View {
                     Circle().fill(color).frame(width: 5, height: 5)
                 } else { Color.clear.frame(height: 5) }
             }
-            .frame(maxWidth: .infinity).frame(height: 46)
+            .frame(maxWidth: .infinity).frame(height: 48)
             .background(selected ? color.opacity(0.14) : Theme.card2.opacity(0.7))
             .clipShape(RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11)
@@ -699,7 +717,7 @@ struct BandsPanelView: View {
                 Image(systemName: icon).font(.system(size: 11, weight: .bold))
                 Text(title).font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.75)
             }.foregroundStyle(color)
-                .frame(maxWidth: .infinity).frame(height: 40)
+                .frame(maxWidth: .infinity).frame(height: 42)
                 .background(color.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.55)))
         }.buttonStyle(.plain).disabled(!vm.connected || vm.busy)

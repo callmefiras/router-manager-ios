@@ -2,8 +2,8 @@ import SwiftUI
 
 enum Theme {
     static let bg = Color.black
-    static let card = Color(red: 0.035, green: 0.055, blue: 0.082)
-    static let card2 = Color(red: 0.067, green: 0.094, blue: 0.145)
+    static let card = Color(red: 0.040, green: 0.063, blue: 0.094)
+    static let card2 = Color(red: 0.071, green: 0.102, blue: 0.153)
     static let accent = Color(red: 0.35, green: 0.75, blue: 1.0)
     static let cyan = Color(red: 0.15, green: 0.85, blue: 0.90)
     static let purple = Color(red: 0.62, green: 0.45, blue: 1.0)
@@ -26,11 +26,11 @@ struct Card<Content: View>: View {
     var border: Color = Color.white.opacity(0.08)
     @ViewBuilder var content: Content
     var body: some View {
-        content.padding(8)
+        content.padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).stroke(border, lineWidth: 1))
     }
 }
 
@@ -40,21 +40,21 @@ struct GaugeView: View {
     var body: some View {
         let fraction = value.map { min(1, max(0, ($0 - minV) / (maxV - minV))) } ?? 0
         VStack(spacing: 2) {
-            Text(title).font(.system(size: 8.5)).foregroundStyle(.gray)
+            Text(title).font(.system(size: 9)).foregroundStyle(.gray)
                 .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             ZStack {
                 Circle().trim(from: 0, to: 0.75)
-                    .stroke(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 6.5, lineCap: .round))
+                    .stroke(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 7, lineCap: .round))
                     .rotationEffect(.degrees(135))
                 Circle().trim(from: 0, to: 0.75 * fraction)
-                    .stroke(color, style: StrokeStyle(lineWidth: 6.5, lineCap: .round))
+                    .stroke(color, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                     .rotationEffect(.degrees(135))
                 VStack(spacing: 0) {
                     Text(value.map { String(format: "%.0f", $0) } ?? "—")
-                        .font(.system(size: 19, weight: .bold, design: .rounded)).foregroundStyle(color)
+                        .font(.system(size: 20, weight: .bold, design: .rounded)).foregroundStyle(color)
                     Text(unit).font(.system(size: 9)).foregroundStyle(.gray)
                 }.offset(y: 3)
-            }.frame(width: 58, height: 58)
+            }.frame(width: 54, height: 54)
         }
     }
 }
@@ -73,19 +73,20 @@ struct RowItem: View {
 struct ServiceTile: View {
     var icon: String; var title: String; var subtitle: String = ""
     var color: Color = Theme.accent
+    var height: CGFloat = 112
     var body: some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 23, weight: .semibold)).foregroundStyle(color)
-                .frame(height: 28)
-            Text(title).font(.system(size: 12, weight: .bold)).foregroundStyle(color)
+        VStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 30, weight: .semibold)).foregroundStyle(color)
+                .frame(height: 36)
+            Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(color)
                 .multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.8)
             if !subtitle.isEmpty {
-                Text(subtitle).font(.system(size: 9)).foregroundStyle(.gray)
+                Text(subtitle).font(.system(size: 9.5)).foregroundStyle(.gray)
                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
             }
-        }.frame(maxWidth: .infinity, minHeight: 88).padding(.horizontal, 4).padding(.vertical, 5)
-            .background(color.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(color.opacity(0.42)))
+        }.frame(maxWidth: .infinity, minHeight: height).padding(.horizontal, 6).padding(.vertical, 7)
+            .background(color.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(color.opacity(0.42)))
     }
 }
 
@@ -93,12 +94,12 @@ struct SectionTitle: View {
     var ar: String; var en: String; var icon: String = "globe"
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 16)).foregroundStyle(Theme.cyan)
-                .frame(width: 34, height: 34).background(Theme.cyan.opacity(0.12))
+            Image(systemName: icon).font(.system(size: 19)).foregroundStyle(Theme.cyan)
+                .frame(width: 42, height: 42).background(Theme.cyan.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 1) {
-                Text(ar).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                Text(en).font(.system(size: 9)).foregroundStyle(.gray)
+                Text(ar).font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                Text(en).font(.system(size: 9.5)).foregroundStyle(.gray)
             }
             Spacer()
         }
@@ -166,9 +167,9 @@ struct SignalDisplayView: View {
     private func chip(_ field: String, _ label: String, _ value: String, _ color: Color) -> some View {
         Hideable(field: field, hidden: hidden, editing: editing, onTap: onToggle) {
             VStack(spacing: 2) {
-                Text(label).font(.system(size: 8.5)).foregroundStyle(.gray).lineLimit(1)
-                Text(value.isEmpty ? "—" : value).font(.system(size: 14, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(color)
-            }.frame(maxWidth: field == "type" ? 52 : .infinity).frame(height: 38)
+                Text(label).font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
+                Text(value.isEmpty ? "—" : value).font(.system(size: 15, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(color)
+            }.frame(maxWidth: field == "type" ? 48 : .infinity).frame(height: 36)
                 .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.5)))
         }
@@ -231,8 +232,8 @@ struct SignalDisplayView: View {
             : CellInfo(pci: signal.secPci, earfcn: signal.secEarfcn, band: signal.secBand, bw: signal.secBw, type: "4G", isSecondary: true)
         let sec: CellInfo? = fromSignal.band.isEmpty ? (isNR ? secondaryNR : secondaryLTE) : fromSignal
         let tint = isNR ? Theme.purple : Theme.green
-        return VStack(spacing: 5) {
-            HStack(spacing: 5) {
+        return VStack(spacing: 7) {
+            HStack(spacing: 6) {
                 chip("type", "النوع", type, tint)
                 chip("band", "التردد", band, tint)
                 chip("cell", "الخلية", cell, .white)
@@ -267,12 +268,12 @@ struct SignalDisplayView: View {
                     Text("ثانوي").font(.caption.bold()).foregroundStyle(.gray)
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .overlay(Capsule().stroke(Color.gray.opacity(0.5)))
-                }.font(.footnote).padding(.horizontal, 10).frame(height: 30)
+                }.font(.footnote).padding(.horizontal, 10).frame(height: 28)
                     .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08)))
             }
             }
-        }.padding(7)
+        }.padding(9)
             .background(Theme.card.opacity(0.55))
             .clipShape(RoundedRectangle(cornerRadius: 15))
             .overlay(RoundedRectangle(cornerRadius: 15).stroke(tint.opacity(0.55), lineWidth: 1.2))
@@ -280,7 +281,7 @@ struct SignalDisplayView: View {
     private var gauges: some View {
         Group {
             if bothBands {
-                VStack(spacing: 8) {
+                VStack(spacing: 7) {
                     bandCard(isNR: false)
                     bandCard(isNR: true)
                 }
@@ -429,28 +430,28 @@ struct AppHeader: View {
                 Button { if let onClose { onClose() } else { dismiss() } } label: {
                     Image(systemName: onClose == nil ? "chevron.right" : "xmark")
                         .font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.cyan)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 42, height: 42)
                         .background(Theme.cyan.opacity(0.12))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.cyan.opacity(0.40)))
                 }.buttonStyle(.plain)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
+                    Text(subtitle).font(.system(size: 10)).foregroundStyle(.gray).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
             Image(systemName: "wifi.router.fill")
                 .font(.system(size: 15)).foregroundStyle(Theme.cyan)
-                .frame(width: 38, height: 38)
+                .frame(width: 42, height: 42)
                 .background(Theme.card2)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.09)))
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
+        .padding(.horizontal, 8).padding(.vertical, 7)
         .background(Theme.bg)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
@@ -520,7 +521,7 @@ struct AppButton: View {
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(filled ? filledText : color)
-            .frame(maxWidth: .infinity).frame(height: 42)
+            .frame(maxWidth: .infinity).frame(height: 46)
             .background(filled ? color : color.opacity(0.12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12)
@@ -557,10 +558,10 @@ struct AppToggle: View {
         } label: {
             ZStack {
                 Capsule().fill(isOn ? color.opacity(0.85) : Color.white.opacity(0.14))
-                    .frame(width: 48, height: 28)
+                    .frame(width: 58, height: 32)
                     .overlay(Capsule().stroke(isOn ? color : Color.white.opacity(0.22)))
-                Circle().fill(Color.white).frame(width: 22, height: 22)
-                    .offset(x: isOn ? -10 : 10)
+                Circle().fill(Color.white).frame(width: 26, height: 26)
+                    .offset(x: isOn ? -13 : 13)
             }
         }.buttonStyle(.plain)
     }
@@ -605,7 +606,7 @@ struct AppSegmented<T: Hashable>: View {
                     Text(option.0).font(.system(size: 12, weight: .bold))
                         .lineLimit(1).minimumScaleFactor(0.75)
                         .foregroundStyle(selected ? .black : .gray)
-                        .frame(maxWidth: .infinity).frame(height: 34)
+                        .frame(maxWidth: .infinity).frame(height: 38)
                         .background(selected ? color : Theme.card2)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .overlay(RoundedRectangle(cornerRadius: 10)
@@ -647,7 +648,7 @@ struct AppField: View {
             .textInputAutocapitalization(neverCapitalize ? .never : .sentences)
             .font(.system(size: 13)).foregroundStyle(.white)
             .padding(.horizontal, 10).padding(.vertical, multiline ? 8 : 0)
-            .frame(minHeight: 42, alignment: .leading)
+            .frame(minHeight: 46, alignment: .leading)
             .background(Theme.card2)
             .clipShape(RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.12)))
@@ -789,7 +790,7 @@ struct AppDialog: View {
                 }
             }
             .padding(16)
-            .frame(maxWidth: 330)
+            .frame(maxWidth: 362)
             .background(Theme.card)
             .clipShape(RoundedRectangle(cornerRadius: 20))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(color.opacity(0.50)))
@@ -824,7 +825,7 @@ struct AppPanel<Content: View>: View {
                 Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
                 VStack(spacing: 10) { content }.padding(14)
             }
-            .frame(maxWidth: 340)
+            .frame(maxWidth: 370)
             .background(Theme.card)
             .clipShape(RoundedRectangle(cornerRadius: 20))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(color.opacity(0.55)))

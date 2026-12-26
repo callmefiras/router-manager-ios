@@ -24,8 +24,8 @@ struct CellsView: View {
                         HStack(spacing: 6) {
                             ForEach(["الخلايا المجاورة", "الخلايا الخلوية", "سجل الخلايا"], id: \.self) { t in
                                 Button(t) { tab = t }
-                                    .font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
-                                    .frame(maxWidth: .infinity).frame(height: 30)
+                                    .font(.system(size: 13, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity).frame(height: 34)
                                     .background(tab == t ? Theme.green.opacity(0.10) : Theme.card2)
                                     .foregroundStyle(tab == t ? .white : .gray)
                                     .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -43,7 +43,7 @@ struct CellsView: View {
                             ForEach(["الكل", "5G", "4G", "أفضل تغطية", "اقل تشويش"], id: \.self) { f in
                                 Button(f) { filter = f }
                                     .font(.system(size: 11, weight: .bold)).lineLimit(1)
-                                    .padding(.horizontal, 10).frame(height: 26)
+                                    .padding(.horizontal, 12).frame(height: 28)
                                     .background(filter == f ? Theme.green.opacity(0.10) : Theme.card2)
                                     .foregroundStyle(filter == f ? Theme.green : .white)
                                     .clipShape(Capsule())
@@ -65,7 +65,7 @@ struct CellsView: View {
                         }
                     }
                     cellLockPanel
-                }.padding(.horizontal, 8).padding(.vertical, 6)
+                }.padding(.horizontal, 5).padding(.vertical, 6)
             }.scrollIndicators(.hidden)
             .background(Theme.bg)
             .navigationBarHidden(true)
@@ -77,8 +77,8 @@ struct CellsView: View {
             ForEach([("Type","النوع"),("Band","التردد"),("Arfcn","القناة"),("Pci","الخلية"),
                      ("Rsrp","قوة الإشارة"),("Sinr","التشويش"),("Rsrq","الجودة"),("Rssi","الاستقبال")], id: \.0) { h in
                 VStack(spacing: 1) {
-                    Text(h.0).font(.system(size: 9))
-                    Text(h.1).font(.system(size: 9))
+                    Text(h.0).font(.system(size: 10))
+                    Text(h.1).font(.system(size: 10))
                 }.foregroundStyle(.gray).lineLimit(1).minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity)
             }
@@ -95,8 +95,8 @@ struct CellsView: View {
             Text(cell.sinr == nil ? "" : fmt(cell.sinr)).foregroundStyle(Theme.metricColor("sinr", cell.sinr)).frame(maxWidth: .infinity)
             Text(fmt(cell.rsrq)).foregroundStyle(Theme.metricColor("rsrq", cell.rsrq)).frame(maxWidth: .infinity)
             Text(fmt(cell.rssi)).foregroundStyle(Theme.metricColor("rssi", cell.rssi)).frame(maxWidth: .infinity)
-        }.font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-            .frame(height: 38).padding(.horizontal, 4)
+        }.font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+            .frame(height: 48).padding(.horizontal, 4)
             .background(Theme.card2.opacity(0.55)).clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10)
                 .stroke(selectedCell?.id == cell.id ? Theme.green : Color.white.opacity(0.08),
@@ -108,7 +108,7 @@ struct CellsView: View {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 15, weight: .bold))
                 Text(title).font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
-            }.foregroundStyle(color).frame(maxWidth: .infinity).frame(height: 46)
+            }.foregroundStyle(color).frame(maxWidth: .infinity).frame(height: 62)
                 .background(color.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.45)))
         }.buttonStyle(.plain)
@@ -118,10 +118,10 @@ struct CellsView: View {
             HStack(spacing: 8) {
                 Image(systemName: "dot.radiowaves.left.and.right")
                     .font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.purple)
-                    .frame(width: 38, height: 38).background(Theme.purple.opacity(0.16))
+                    .frame(width: 44, height: 44).background(Theme.purple.opacity(0.16))
                     .clipShape(RoundedRectangle(cornerRadius: 11))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("قفل الخلية").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.purple)
+                    Text("قفل الخلية").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.purple)
                     Text("CELL LOCK").font(.system(size: 9)).foregroundStyle(.gray)
                 }
                 if let c = selectedCell {
@@ -141,7 +141,7 @@ struct CellsView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark").font(.system(size: 12, weight: .bold))
                         Text("تطبيق").font(.system(size: 12, weight: .bold))
-                    }.foregroundStyle(Theme.purple).padding(.horizontal, 14).frame(height: 34)
+                    }.foregroundStyle(Theme.purple).padding(.horizontal, 16).frame(height: 38)
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.purple.opacity(0.7)))
                 }.buttonStyle(.plain)
             }.padding(8)
@@ -165,7 +165,7 @@ struct CellsView: View {
                     VStack(spacing: 3) {
                         Image(systemName: "list.bullet").font(.system(size: 15, weight: .bold))
                         Text("عرض المثبت مسبقاً").font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
-                    }.foregroundStyle(Theme.cyan).frame(maxWidth: .infinity).frame(height: 46)
+                    }.foregroundStyle(Theme.cyan).frame(maxWidth: .infinity).frame(height: 62)
                         .background(Theme.cyan.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.cyan.opacity(0.45)))
                 }.buttonStyle(.plain)
@@ -195,9 +195,10 @@ struct AntennaView: View {
                 HStack(spacing: 6) {
                     antennaChip(hideSecondary ? "إظهار الثانوي" : "إخفاء الثانوي",
                                 icon: "square.stack.3d.up", selected: hideSecondary) { hideSecondary.toggle() }
+                        .frame(width: 112)
                     antennaChip("\(duration) ث", icon: "timer", selected: false) {
                         duration = duration == 10 ? 30 : (duration == 30 ? 60 : 10)
-                    }
+                    }.frame(width: 86)
                     NavigationLink { SettingsView(showBack: true) } label: {
                         antennaChipLabel("طريقة عرض الترددات", icon: "square.grid.2x2.fill", selected: true)
                     }.buttonStyle(.plain)
@@ -263,7 +264,7 @@ struct AntennaView: View {
             Text(title).font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
         }
         .foregroundStyle(selected ? Theme.green : .white)
-        .frame(maxWidth: .infinity).frame(height: 36).padding(.horizontal, 4)
+        .frame(maxWidth: .infinity).frame(height: 42).padding(.horizontal, 4)
         .background(selected ? Theme.green.opacity(0.16) : Theme.card2)
         .clipShape(RoundedRectangle(cornerRadius: 11))
         .overlay(RoundedRectangle(cornerRadius: 11)
@@ -274,7 +275,7 @@ struct AntennaView: View {
             Text(label).font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
             Text(value.isEmpty ? "—" : value).font(.system(size: 14, weight: .bold))
                 .foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.65)
-        }.frame(maxWidth: .infinity).frame(height: 42)
+        }.frame(maxWidth: .infinity).frame(height: 44)
             .background(Theme.card2.opacity(0.7)).clipShape(RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).stroke(color.opacity(0.45)))
     }
@@ -358,20 +359,20 @@ struct AntennaView: View {
         return VStack(spacing: 2) {
             HStack(alignment: .top) {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(fmt(v)).font(.system(size: 30, weight: .bold)).foregroundStyle(color)
+                    Text(fmt(v)).font(.system(size: 34, weight: .bold)).foregroundStyle(color)
                     Text(unit).font(.system(size: 9)).foregroundStyle(.gray)
                 }
                 Spacer(minLength: 0)
                 Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
             }
-            Sparkline(values: window, color: color).frame(height: 44)
+            Sparkline(values: window, color: color).frame(height: 52)
             HStack {
                 Text("الآن").font(.system(size: 9)).foregroundStyle(.gray)
                 Spacer()
                 Text("-\(duration)s").font(.system(size: 9)).foregroundStyle(.gray)
             }
         }
-        .padding(9)
+        .padding(10)
         .background(Theme.card2.opacity(0.55))
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(color.opacity(0.75), lineWidth: 1.3))
@@ -395,6 +396,108 @@ struct Sparkline: View {
                 }
             }.stroke(color, lineWidth: 2)
         }
+    }
+}
+
+
+/// قياس السرعة ينفتح داخل الرئيسية مثل الأصلي
+struct SpeedPanelView: View {
+    @EnvironmentObject var vm: RouterViewModel
+    @State private var ping: Double?; @State private var down = 0.0; @State private var up = 0.0
+    @State private var running = false
+    @State private var server = "الألعاب"
+    @State private var automatic = true
+    var body: some View {
+        Card {
+            VStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    metric("PING", ping.map { String(format: "%.0f", $0) } ?? "0", Theme.yellow)
+                    Divider().frame(height: 44)
+                    metric("DOWNLOAD", String(format: "%.0f", down), Theme.cyan)
+                    Divider().frame(height: 44)
+                    metric("UPLOAD", String(format: "%.0f", up), Theme.purple)
+                }
+                .padding(.vertical, 10)
+                .background(Color(red: 0.055, green: 0.09, blue: 0.16))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                HStack(spacing: 8) {
+                    Image(systemName: "square.grid.2x2.fill").foregroundStyle(Theme.accent)
+                    Text("اختر السيرفر").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                    Spacer()
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
+                        Text("Games loaded").font(.system(size: 11, weight: .bold))
+                    }.foregroundStyle(Theme.yellow)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Theme.yellow.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.yellow.opacity(0.55)))
+                }
+                HStack(spacing: 7) {
+                    Button { Task { await measure() } } label: {
+                        Image(systemName: "play.fill").font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(Theme.green).frame(width: 52, height: 44)
+                            .background(Theme.green.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.green.opacity(0.6)))
+                    }.buttonStyle(.plain).disabled(running)
+                    Button { running = false } label: {
+                        Image(systemName: "stop.fill").font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Theme.red).frame(width: 52, height: 44)
+                            .background(Theme.red.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.red.opacity(0.6)))
+                    }.buttonStyle(.plain)
+                    choice("مخصص", server == "مخصص") { server = "مخصص" }
+                    choice("الألعاب", server == "الألعاب") { server = "الألعاب" }
+                    choice("عالمي", server == "عالمي") { server = "عالمي" }
+                }
+                HStack(spacing: 7) {
+                    choice("مخصص", !automatic) { automatic = false }
+                    choice("تلقائي", automatic) { automatic = true }
+                }
+                HStack(spacing: 7) {
+                    action("بنق", "gauge.with.needle") { Task { await measure() } }
+                    action("تحميل", "arrow.down.to.line") { Task { await measure() } }
+                    action("تحديث", "arrow.up.to.line") { Task { await measure() } }
+                }
+            }
+        }
+    }
+    private func metric(_ label: String, _ value: String, _ color: Color) -> some View {
+        VStack(spacing: 5) {
+            Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+            Text(value).font(.system(size: 17)).foregroundStyle(.white)
+        }.frame(maxWidth: .infinity)
+    }
+    private func choice(_ title: String, _ selected: Bool, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            Text(title).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(selected ? .white : .gray)
+                .frame(maxWidth: .infinity).frame(height: 44)
+                .background(selected ? Theme.accent.opacity(0.10) : Theme.card2)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12)
+                    .stroke(selected ? Theme.accent : Color.white.opacity(0.10)))
+        }.buttonStyle(.plain)
+    }
+    private func action(_ title: String, _ icon: String, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 16, weight: .bold))
+                Text(title).font(.system(size: 11, weight: .semibold))
+            }.foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 58)
+                .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.10)))
+        }.buttonStyle(.plain).disabled(running)
+    }
+    private func measure() async {
+        running = true
+        ping = await NetTools.pingAverage(url: "https://www.cloudflare.com")
+        down = await NetTools.downloadSpeed()
+        up = await NetTools.uploadSpeed()
+        vm.speedHistory.insert(SpeedResult(pingMs: ping ?? 0, downloadMbps: down, uploadMbps: up), at: 0)
+        vm.persist(); running = false
     }
 }
 
@@ -806,7 +909,7 @@ struct SettingsView: View {
                         Text("AUTO CONNECT").font(.caption2).foregroundStyle(.gray)
                     }
                     Image(systemName: "laptopcomputer.and.iphone").foregroundStyle(Theme.green)
-                }.padding(.vertical, 8)
+                }.frame(minHeight: 62)
                 Divider().background(Color.white.opacity(0.2))
                 HStack {
                     Text("ثانية").font(.system(size: 11)).foregroundStyle(.gray)
@@ -820,35 +923,35 @@ struct SettingsView: View {
                         Text("REFRESH INTERVAL").font(.caption2).foregroundStyle(.gray)
                     }
                     Image(systemName: "arrow.clockwise").foregroundStyle(Theme.accent)
-                }.padding(.vertical, 8)
+                }.frame(minHeight: 62)
                 Divider().background(Color.white.opacity(0.2))
                 HStack {
                     AppSegmented(options: [("العربية", "العربية"), ("English", "English")],
                                  selection: Binding(get: { vm.language },
                                                     set: { vm.language = $0; vm.persist() }),
                                  color: Theme.accent)
-                        .frame(width: 168)
+                        .frame(width: 180)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {
                         Text("اللغة").foregroundStyle(.white).bold()
                         Text("LANGUAGE").font(.caption2).foregroundStyle(.gray)
                     }
                     Image(systemName: "globe").foregroundStyle(Theme.accent)
-                }.padding(.vertical, 8)
+                }.frame(minHeight: 62)
                 Divider().background(Color.white.opacity(0.2))
                 HStack {
                     AppSegmented(options: [("غامق", "غامق"), ("فاتح", "فاتح")],
                                  selection: Binding(get: { vm.themeName },
                                                     set: { vm.themeName = $0; vm.persist() }),
                                  color: Theme.purple)
-                        .frame(width: 140)
+                        .frame(width: 180)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {
                         Text("الثيم").foregroundStyle(.white).bold()
                         Text("APPEARANCE").font(.caption2).foregroundStyle(.gray)
                     }
                     Image(systemName: "paintpalette.fill").foregroundStyle(Theme.purple)
-                }.padding(.vertical, 8)
+                }.frame(minHeight: 62)
             }
         }
     }
@@ -858,11 +961,11 @@ struct SettingsView: View {
             HStack {
                 Spacer()
                 Text("الدعم الفني عبر واتساب").bold().foregroundStyle(Theme.green)
-                Image(systemName: "message.fill").font(.system(size: 16)).foregroundStyle(Theme.green)
-                    .frame(width: 42, height: 42)
+                Image(systemName: "message.fill").font(.system(size: 20)).foregroundStyle(Theme.green)
+                    .frame(width: 48, height: 48)
                     .background(Theme.green.opacity(0.15))
                     .clipShape(RoundedRectangle(cornerRadius: 16))
-            }.padding(10)
+            }.padding(14)
         }.buttonStyle(.plain)
             .background(Theme.green.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 18))
@@ -875,7 +978,7 @@ struct SettingsView: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("حول التطبيق").bold().foregroundStyle(.white)
-                    Text("مدير الراوتر - الإصدار 2.3").font(.caption).foregroundStyle(.gray)
+                    Text("مدير الراوتر - الإصدار 3.2").font(.caption).foregroundStyle(.gray)
                     Text("كل الميزات مفتوحة بدون اشتراك").font(.caption).foregroundStyle(Theme.green)
                 }
                 Image(systemName: "info.circle.fill").font(.system(size: 20)).foregroundStyle(.gray)
