@@ -14,6 +14,7 @@ struct RouterManagerApp: App {
 }
 
 struct ContentView: View {
+    @EnvironmentObject var vm: RouterViewModel
     @State private var tab = 0
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -29,9 +30,30 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, 52)
-            floatingBar
+            VStack(spacing: 8) {
+                if !vm.toast.isEmpty { toastView }
+                floatingBar
+            }
         }
         .background(Color.black)
+    }
+    private var toastView: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark").font(.system(size: 15, weight: .bold))
+                .foregroundStyle(Theme.green)
+                .frame(width: 38, height: 38)
+                .background(Theme.green.opacity(0.16))
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+            Text(vm.toast).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Rectangle().fill(Theme.green).frame(width: 4)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.97))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.14)))
+        .padding(.horizontal, 12)
+        .onTapGesture { vm.toast = "" }
     }
     private var floatingBar: some View {
         HStack(spacing: 6) {

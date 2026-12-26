@@ -35,6 +35,8 @@ actor HuaweiClient {
         cfg.timeoutIntervalForRequest = 10
         cfg.timeoutIntervalForResource = 20
         cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
     }()
@@ -67,14 +69,17 @@ actor HuaweiClient {
                 // الأندرويد: قيمة الهيدر الواحدة تحمل عدة توكنات مفصولة بـ#،
                 // تُفك وتُضاف للقائمة عند نجاح POST فقط. إرسال القيمة كاملة
                 // كتوكن واحد كان سبب 125003 في الطلب التالي.
-                if method == "POST", !text.contains("<error>"),
+                if method == "POST",
                    let header = http.value(forHTTPHeaderField: "__RequestVerificationToken") {
                     tokens.append(contentsOf: header.split(separator: "#").map(String.init).filter { !$0.isEmpty })
                 }
                 // الكوكي يُلتقط عند الدخول فقط كما في الأندرويد؛ استبداله من
                 // أي رد لاحق كان يمسح جلسة المدير ويقطع الاتصال.
-                let loginPath = ["/api/webserver/SesTokInfo", "/api/user/challenge_login",
-                                 "/api/user/authentication_login", "/api/user/login"].contains(path)
+                // لا نبدّل الكوكي في SesTokInfo/challenge: جلسة التحدي مرتبطة
+                // بكوكي SesTok، وتبديله قبل authentication كان يطرد بـ125003.
+                // الالتقاط فقط من رد الدخول النهائي إن أرسل كوكي جديداً.
+                let loginPath = ["/api/user/authentication_login", "/api/user/login"].contains(path)
+                    && !text.contains("<error>")
                 if loginPath, let cookie = http.value(forHTTPHeaderField: "Set-Cookie"),
                    let r = cookie.range(of: "SessionID=") {
                     let tail = cookie[r.lowerBound...]
@@ -96,7 +101,12 @@ actor HuaweiClient {
 
     static func tag(_ name: String, in xml: String) -> String? {
         guard let r = xml.range(of: "<\(name)>"), let e = xml.range(of: "</\(name)>", range: r.upperBound..<xml.endIndex) else { return nil }
-        return String(xml[r.upperBound..<e.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        var v = String(xml[r.upperBound..<e.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        for (entity, ch) in [("&amp;#40;", "("), ("&amp;#41;", ")"), ("&#40;", "("), ("&#41;", ")"),
+                             ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&amp;", "&")] {
+            v = v.replacingOccurrences(of: entity, with: ch)
+        }
+        return v
     }
     static func blocks(_ name: String, in xml: String) -> [String] {
         var out: [String] = []; var rest = xml[...]
@@ -402,16 +412,12 @@ actor HuaweiClient {
         d.uptime = Self.tag("uptime", in: xml) ?? ""
         d.wanIPv6 = Self.tag("WanIPv6Address", in: xml) ?? Self.tag("IPv6WanIPAddress", in: xml) ?? ""
         d.simStatus = Self.tag("SimStatus", in: xml) ?? ""
-        if let plmn = try? await get("/api/net/current-plmn") {
+        if let plmn = try? await get("/api/net/current-plmn") { // طلب واحد إضافي فقط للمشغّل
             if d.wanIP.isEmpty { d.wanIP = Self.tag("WanIPAddress", in: plmn) ?? "" }
             d.operatorName = Self.tag("FullName", in: plmn) ?? Self.tag("ShortName", in: plmn)
                 ?? Self.tag("OperatorName", in: plmn) ?? ""
             d.plmn = Self.tag("Numeric", in: plmn) ?? Self.tag("PLMN", in: plmn)
                 ?? Self.tag("Plmn", in: plmn) ?? ""
-        }
-        if let status = try? await get("/api/monitoring/status") {
-            d.connectionStatus = Self.tag("ConnectionStatus", in: status) ?? ""
-            if d.simStatus.isEmpty { d.simStatus = Self.tag("SimStatus", in: status) ?? "" }
         }
         return d
     }
@@ -823,7 +829,12 @@ extension HuaweiClient {
     private func tryPaths(_ paths: [String], body: String) async throws {
         var last: Error = RouterError.invalidResponse
         for path in paths {
-            do { _ = try await post(path, body); return } catch { last = error }
+            do { _ = try await post(path, body); return }
+            catch let e as RouterError {
+                // خطأ جلسة: لا نكدّس POST ثانياً فوقه أبداً
+                if case .sessionExpired = e { throw e }
+                last = e
+            } catch { last = error }
         }
         throw last
     }
@@ -851,7 +862,7 @@ extension HuaweiClient {
             "<Rule><Mac>\(Self.esc(r.mac))</Mac><Name>\(Self.esc(r.name))</Name><StartTime>\(r.start)</StartTime><EndTime>\(r.end)</EndTime><Status>\(r.enabled ? 1 : 0)</Status></Rule>"
         }.joined()
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><ParentalControlStatus>\(rules.contains { $0.enabled } ? 1 : 0)</ParentalControlStatus><Rules>\(items)</Rules></request>"
-        try await tryPaths(["/api/security/parental-control", "/api/security/parentalcontrol"], body: body)
+        _ = try await post("/api/security/parental-control", body)
     }
     func setUPnP(_ on: Bool) async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><UpnpStatus>\(on ? 1 : 0)</UpnpStatus></request>"
@@ -871,10 +882,10 @@ extension HuaweiClient {
             "<Server><Id>\(i + 1)</Id><VirtualServerStatus>\(r.enabled ? 1 : 0)</VirtualServerStatus><VirtualServerName>\(Self.esc(r.name))</VirtualServerName><VirtualServerWanPort>\(r.wanPort)</VirtualServerWanPort><VirtualServerLanPort>\(r.lanPort.isEmpty ? r.wanPort : r.lanPort)</VirtualServerLanPort><VirtualServerIPAddress>\(Self.esc(r.ip))</VirtualServerIPAddress><VirtualServerProtocol>\(r.proto)</VirtualServerProtocol></Server>"
         }.joined()
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Servers>\(items)</Servers></request>"
-        try await tryPaths(["/api/security/virtual-servers", "/api/security/virtual-server"], body: body)
+        _ = try await post("/api/security/special-applications", body)
     }
     func portRules() async throws -> [PortRule] {
-        let xml = try await get("/api/security/virtual-servers")
+        let xml = try await get("/api/security/special-applications")
         return Self.blocks("Server", in: xml).map { b in
             PortRule(id: Self.tag("Id", in: b) ?? UUID().uuidString,
                      name: Self.tag("VirtualServerName", in: b) ?? "",
@@ -885,10 +896,11 @@ extension HuaweiClient {
                      enabled: (Self.tag("VirtualServerStatus", in: b) ?? "1") == "1")
         }
     }
-    /// GameTurbo / HiGame: مسارات تختلف بين الطرازات
+    /// GameTurbo / HiGame: مسار الأندرويد المفكوك، POST واحد فقط
+    /// (تجربة مسارات مخمّنة بعدة POST كانت تستهلك التوكنات وتطرد الجلسة)
     func setGameTurbo(_ on: Bool) async throws {
-        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><HiGameStatus>\(on ? 1 : 0)</HiGameStatus><GameMode>\(on ? 1 : 0)</GameMode></request>"
-        try await tryPaths(["/api/net/higame", "/api/device/higame", "/api/net/game-mode"], body: body)
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><HiGameStatus>\(on ? 1 : 0)</HiGameStatus></request>"
+        _ = try await post("/api/hilink/higamecontrol", body)
     }
     /// إعادة تعيين الإعدادات (ليست إعادة ضبط مصنع كاملة إلا إن أكدها الجهاز)
     func resetSettings() async throws {
@@ -928,12 +940,9 @@ extension HuaweiClient {
         return (manual, values.primary, values.secondary)
     }
     func gameTurboStatus() async -> Bool? {
-        for path in ["/api/net/higame", "/api/device/higame", "/api/net/game-mode"] {
-            if let xml = try? await get(path) {
-                for tag in ["HiGameStatus", "GameMode", "Status"] {
-                    if let v = Self.tag(tag, in: xml) { return v == "1" }
-                }
-            }
+        guard let xml = try? await get("/api/hilink/higame") else { return nil }
+        for tag in ["HiGameStatus", "GameMode", "Status"] {
+            if let v = Self.tag(tag, in: xml) { return v == "1" }
         }
         return nil
     }

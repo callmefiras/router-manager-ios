@@ -41,6 +41,17 @@ final class RouterViewModel: ObservableObject {
     @Published var supportedLTE: [BandOption] = []
     @Published var supportedNR: [BandOption] = []
     @Published var homeVerified = false
+    @Published var toast = ""
+    private var toastTask: Task<Void, Never>?
+    /// إشعار داخل التطبيق يقعد 5 ثواني ويروح مثل الأصلي
+    func showToast(_ text: String) {
+        toast = text
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if !Task.isCancelled { self?.toast = "" }
+        }
+    }
 
     let client = HuaweiClient()
     private var pollTask: Task<Void, Never>?
@@ -222,8 +233,13 @@ final class RouterViewModel: ObservableObject {
         await refreshSignal()
     }
     /// معلومات الجهاز وDNS تُقرأ عند فتح شاشتيهما فقط، لا مع كل تحديث
-    func refreshInfo() async {
+    private var lastInfoAt: Date?
+    func refreshInfo(force: Bool = false) async {
         guard connected, !refreshing, !busy else { return }
+        // لا دفعة قراءات مع كل فتح شاشة: تجهد الجلسة وتستفز الطرد
+        if !force, let lastInfoAt, Date().timeIntervalSince(lastInfoAt) < 60,
+           !info.deviceName.isEmpty { return }
+        lastInfoAt = Date()
         refreshing = true
         if let i = try? await client.deviceInfo() { info = i }
         if let t = try? await client.traffic() { traffic = t }
@@ -284,7 +300,7 @@ final class RouterViewModel: ObservableObject {
         pollTask?.cancel(); pollTask = nil // لا استطلاع ينافس الخدمة على الجلسة
         busy = true; statusMessage = label
         var failure: Error?
-        do { statusMessage = try await work() }
+        do { statusMessage = try await work(); showToast(statusMessage) }
         catch { failure = error }
         busy = false
         if let failure {
@@ -300,8 +316,9 @@ final class RouterViewModel: ObservableObject {
             } else {
                 statusMessage = failure.localizedDescription
             }
+            showToast(statusMessage)
         }
-        if connected { startPolling(); await refreshSignal() }
+        if connected { startPolling() }
     }
     func saveReading(place: String) {
         readings.insert(Reading(place: place, rsrp: signal.rsrp, sinr: signal.sinr, score: signal.score), at: 0)

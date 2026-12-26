@@ -90,8 +90,8 @@ struct BandOption: Identifiable, Hashable {
 }
 
 enum Bands {
-    static let lte: [BandOption] = [1, 3, 5, 7, 8, 18, 19, 20, 26, 28, 32, 34, 38, 39, 40, 41, 42, 43].map { BandOption(number: $0, isNR: false) }
-    static let nr: [BandOption] = [1, 3, 5, 7, 8, 20, 28, 38, 40, 41, 77, 78, 79].map { BandOption(number: $0, isNR: true) }
+    static let lte: [BandOption] = [1, 3, 5, 7, 8, 18, 19, 20, 26, 28, 34, 38, 39, 40, 41, 42, 43].map { BandOption(number: $0, isNR: false) }
+    static let nr: [BandOption] = [1, 3, 5, 7, 8, 20, 28, 38, 40, 41, 71, 77, 78, 79].map { BandOption(number: $0, isNR: true) }
     static func mask(_ selected: Set<BandOption>) -> String {
         if selected.isEmpty { return "0" }
         var digits: [Int] = [] // خانات hex من الأقل أهمية
