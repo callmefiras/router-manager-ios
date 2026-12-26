@@ -1066,11 +1066,6 @@ extension HuaweiClient {
         }
         throw RouterError.api("100006")
     }
-    /// إعادة تعيين الإعدادات (ليست إعادة ضبط مصنع كاملة إلا إن أكدها الجهاز)
-    func resetSettings() async throws {
-        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Control>1</Control></request>"
-        try await tryPaths(["/api/device/restore-defaults"], body: body)
-    }
     /// تعديل ملف APN موجود (الاسم/نقطة الوصول) ثم تعيينه افتراضياً عند الطلب
     func updateAPN(id: String, name: String, apn: String, makeDefault: Bool) async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Profile><Index>\(id)</Index><Name>\(Self.esc(name))</Name><ApnName>\(Self.esc(apn))</ApnName><DialupNum>*99#</DialupNum><Username></Username><Password></Password><AuthMode>0</AuthMode><IpType>0</IpType></Profile></request>"
