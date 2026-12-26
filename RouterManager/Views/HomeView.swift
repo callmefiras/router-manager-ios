@@ -34,7 +34,7 @@ struct HomeView: View {
                     TextField("admin", text: .constant(vm.selected?.username ?? "admin"))
                         .font(.subheadline).foregroundStyle(.gray)
                         .multilineTextAlignment(.trailing)
-                        .padding(.horizontal, 12).frame(height: 44)
+                        .padding(.horizontal, 10).frame(height: 40)
                         .background(Theme.card2)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10)))
@@ -133,7 +133,7 @@ struct HomeView: View {
             }
             Text(title).font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(highlighted ? Theme.cyan : .white).lineLimit(1)
-        }.frame(maxWidth: .infinity).frame(height: 48)
+        }.frame(maxWidth: .infinity).frame(height: 44)
             .background(highlighted ? Theme.cyan.opacity(0.10) : Theme.card2)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14)
@@ -204,6 +204,25 @@ struct DeviceInfoView: View {
                         RowItem(title: "IMEI (عرض مقنّع فقط)", value: masked(vm.info.imei))
                         RowItem(title: "MAC", value: vm.info.macAddress)
                         RowItem(title: "مدة التشغيل", value: vm.info.uptime)
+                        RowItem(title: "المشغّل", value: vm.info.operatorName)
+                        RowItem(title: "حالة الاتصال", value: vm.info.connectionStatus)
+                        RowItem(title: "حالة الشريحة", value: vm.info.simStatus)
+                        RowItem(title: "WAN IPv6", value: vm.info.wanIPv6)
+                        RowItem(title: "سرعة التنزيل الحالية", value: formatRate(vm.traffic.downloadRate))
+                        RowItem(title: "سرعة الرفع الحالية", value: formatRate(vm.traffic.uploadRate))
+                        RowItem(title: "إجمالي التنزيل", value: formatBytes(vm.traffic.totalDownload))
+                        RowItem(title: "إجمالي الرفع", value: formatBytes(vm.traffic.totalUpload))
+                        RowItem(title: "زمن الاتصال", value: vm.traffic.connectTime > 0 ? "\(vm.traffic.connectTime / 60) دقيقة" : "")
+                        RowItem(title: "CWMP", value: vm.info.cwmpStatus)
+                        RowItem(title: "تحديث البرمجية", value: vm.info.updateStatus)
+                        HStack(spacing: 8) {
+                            Button("فحص التحديث") {
+                                Task { vm.info.updateStatus = await vm.client.onlineUpdateStatus() }
+                            }.buttonStyle(.bordered).disabled(!vm.connected)
+                            Button("قراءة CWMP") {
+                                Task { vm.info.cwmpStatus = await vm.client.cwmpStatus() }
+                            }.buttonStyle(.bordered).disabled(!vm.connected)
+                        }
                     }
                 }
                 Text("المعلومات تعتمد على الراوتر المتصل فعلياً، وتُقرأ منه مباشرة.")

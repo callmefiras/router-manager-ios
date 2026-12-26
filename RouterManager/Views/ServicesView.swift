@@ -43,7 +43,7 @@ struct ServicesView: View {
                                                 .font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
                                         }
                                         Spacer(minLength: 0)
-                                    }.padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 92)
+                                    }.padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 84)
                                         .background(Theme.card2.opacity(0.55))
                                         .clipShape(RoundedRectangle(cornerRadius: 13))
                                         .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.10)))
@@ -116,10 +116,14 @@ struct ServicesView: View {
                     processing = true
                     Task {
                         await vm.run("جارٍ تغيير IP المودم…") {
-                            let r = try await vm.client.changeIP()
-                            if r.new.isEmpty { return "أُعيد الاتصال، IP لم يظهر بعد؛ حدّث بعد قليل" }
-                            return r.changed ? "IP المودم: \(r.old) ← \(r.new)"
-                                : "أُعيد الاتصال لكن المشغّل أعطى نفس IP: \(r.new)"
+                            let r = try await vm.client.changeIP { phase in
+                                Task { @MainActor in vm.statusMessage = phase }
+                            }
+                            vm.info.wanIP = r.new
+                            if r.changed {
+                                return "تغيّر IP المودم: \(r.old.isEmpty ? "—" : r.old) ← \(r.new) (\(r.method))"
+                            }
+                            return "أُعيد الاتصال \(r.attempts) مرة لكن المشغّل أعطى نفس IP: \(r.new)"
                         }
                         processing = false
                     }
@@ -160,68 +164,203 @@ struct DNSView: View {
     @EnvironmentObject var vm: RouterViewModel
     @State private var manual = true
     @State private var primary = ""; @State private var secondary = ""
+    @State private var loadedManual = true
+    @State private var loadedPrimary = ""; @State private var loadedSecondary = ""
     @State private var pings: [String: Double] = [:]
+    @State private var testing: Set<String> = []
+    @State private var testingAll = false
+
+    private var fastestName: String? { pings.min(by: { $0.value < $1.value })?.key }
+    private func isValidIP(_ value: String) -> Bool {
+        let parts = value.split(separator: ".")
+        return parts.count == 4 && parts.allSatisfy { Int($0).map { (0...255).contains($0) } ?? false }
+    }
+    private var canApply: Bool {
+        vm.connected && !vm.busy
+            && (!manual || (isValidIP(primary) && (secondary.isEmpty || isValidIP(secondary))))
+    }
+
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: 8) {
                 Card {
-                    VStack(spacing: 14) {
-                        Text("إعدادات DNS").font(.headline).foregroundStyle(.white)
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text("إعدادات DNS").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                            Spacer()
+                            Button {
+                                Task { await testAll() }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.clockwise").font(.system(size: 10, weight: .bold))
+                                    Text(testingAll ? "يختبر…" : "إعادة اختبار").font(.system(size: 10, weight: .bold))
+                                }.foregroundStyle(Theme.green)
+                                    .padding(.horizontal, 8).frame(height: 24)
+                                    .background(Theme.green.opacity(0.10))
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(Theme.green.opacity(0.5)))
+                            }.buttonStyle(.plain).disabled(testingAll)
+                        }
                         Picker("الوضع", selection: $manual) {
-                            Text("تلقائي (ISP)").tag(false)
-                            Text("يدوي (مخصص)").tag(true)
+                            Text("تلقائي").tag(false)
+                            Text("يدوي").tag(true)
                         }.pickerStyle(.segmented)
                         if manual {
                             ForEach(NetTools.dnsPresets, id: \.name) { preset in
-                                Button {
-                                    primary = preset.primary; secondary = preset.secondary
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading) {
-                                            Text(preset.name).bold().foregroundStyle(.white)
-                                            Text("\(preset.primary) / \(preset.secondary)")
-                                                .font(.caption).foregroundStyle(.gray)
-                                        }
-                                        Spacer()
-                                        Text(pings[preset.name].map { String(format: "%.0f ms", $0) } ?? "—")
-                                            .font(.caption).foregroundStyle(Theme.green)
-                                    }
-                                }.buttonStyle(.plain)
+                                providerRow(preset)
                             }
-                            TextField("Primary", text: $primary).textFieldStyle(.roundedBorder)
-                                .keyboardType(.decimalPad)
-                            TextField("Secondary", text: $secondary).textFieldStyle(.roundedBorder)
-                                .keyboardType(.decimalPad)
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Primary").font(.system(size: 10)).foregroundStyle(.gray)
+                                    TextField("1.1.1.1", text: $primary)
+                                        .font(.system(size: 12)).keyboardType(.decimalPad)
+                                        .autocorrectionDisabled()
+                                        .padding(.horizontal, 8).frame(height: 34)
+                                        .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 9))
+                                        .overlay(RoundedRectangle(cornerRadius: 9)
+                                            .stroke(isValidIP(primary) || primary.isEmpty
+                                                    ? Color.white.opacity(0.10) : Theme.red.opacity(0.7)))
+                                }
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Secondary").font(.system(size: 10)).foregroundStyle(.gray)
+                                    TextField("1.0.0.1", text: $secondary)
+                                        .font(.system(size: 12)).keyboardType(.decimalPad)
+                                        .autocorrectionDisabled()
+                                        .padding(.horizontal, 8).frame(height: 34)
+                                        .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 9))
+                                        .overlay(RoundedRectangle(cornerRadius: 9)
+                                            .stroke(isValidIP(secondary) || secondary.isEmpty
+                                                    ? Color.white.opacity(0.10) : Theme.red.opacity(0.7)))
+                                }
+                            }
+                            Text("مخصص: اكتب Primary/Secondary أو اختر مزوداً فوق")
+                                .font(.system(size: 10)).foregroundStyle(.gray)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Text("تلقائي (ISP): المودم يأخذ DNS من المشغّل"
+                                 + (loadedPrimary.isEmpty ? "" : " — الحالي \(loadedPrimary)"))
+                                .font(.system(size: 11)).foregroundStyle(.gray)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        Button("تطبيق DNS") {
-                            Task { await vm.run("جارٍ تغيير DNS المودم…") {
-                                let d = try await vm.client.setDNS(primary: manual ? primary : "",
-                                                                   secondary: manual ? secondary : "")
-                                vm.dnsPrimary = d.primary; vm.dnsSecondary = d.secondary
-                                return manual ? "تم تغيير DNS فعلياً إلى \(d.primary)"
-                                              : "رجع DNS لتلقائي ISP: \(d.primary)"
-                            } }
-                        }.buttonStyle(.borderedProminent).tint(Theme.green)
-                            .disabled(!vm.connected || vm.busy || (manual && primary.isEmpty))
-                        Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
+                        HStack(spacing: 8) {
+                            Button("إلغاء") {
+                                manual = loadedManual; primary = loadedPrimary; secondary = loadedSecondary
+                                vm.statusMessage = "أُلغي التعديل، رجعنا لقيم المودم الحالية"
+                            }.font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).frame(height: 36)
+                                .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.14)))
+                            Button("تطبيق") {
+                                Task {
+                                    await vm.run("جارٍ تغيير DNS المودم…") {
+                                        let d = try await vm.client.setDNS(
+                                            primary: manual ? primary.trimmingCharacters(in: .whitespaces) : "",
+                                            secondary: manual ? secondary.trimmingCharacters(in: .whitespaces) : "")
+                                        vm.dnsPrimary = d.primary; vm.dnsSecondary = d.secondary
+                                        loadedManual = manual; loadedPrimary = d.primary; loadedSecondary = d.secondary
+                                        if manual { primary = d.primary; secondary = d.secondary }
+                                        return manual ? "تم تطبيق DNS فعلياً: \(d.primary) / \(d.secondary)"
+                                                      : "رجع DNS لتلقائي ISP: \(d.primary)"
+                                    }
+                                }
+                            }.font(.system(size: 12, weight: .bold)).foregroundStyle(.black)
+                                .frame(maxWidth: .infinity).frame(height: 36)
+                                .background(canApply ? Theme.green : Theme.green.opacity(0.35))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .disabled(!canApply)
+                        }.buttonStyle(.plain)
+                        if !vm.statusMessage.isEmpty {
+                            Text(vm.statusMessage).font(.system(size: 10)).foregroundStyle(.gray)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                 }
-            }.padding()
+            }.padding(.horizontal, 8).padding(.vertical, 6)
         }.background(Theme.bg).navigationTitle("تغيير DNS")
         .task {
-            if let d = try? await vm.client.dnsSettings() { primary = d.primary; secondary = d.secondary }
-            for preset in NetTools.dnsPresets {
-                if let p = await NetTools.pingAverage(url: "https://\(preset.primary)", count: 2) {
-                    pings[preset.name] = p
+            if vm.connected, let d = try? await vm.client.dnsMode() {
+                manual = d.manual; loadedManual = d.manual
+                primary = d.primary; secondary = d.secondary
+                loadedPrimary = d.primary; loadedSecondary = d.secondary
+            }
+            await testAll()
+        }
+    }
+
+    private func providerRow(_ preset: (name: String, primary: String, secondary: String)) -> some View {
+        let selected = primary == preset.primary && secondary == preset.secondary
+        return HStack(spacing: 8) {
+            Button {
+                manual = true; primary = preset.primary; secondary = preset.secondary
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 13)).foregroundStyle(selected ? Theme.green : .gray)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            Text(preset.name).font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                            if fastestName == preset.name {
+                                Text("الأسرع").font(.system(size: 9, weight: .bold)).foregroundStyle(.black)
+                                    .padding(.horizontal, 5).frame(height: 15)
+                                    .background(Theme.green).clipShape(Capsule())
+                            }
+                        }
+                        Text("\(preset.primary) / \(preset.secondary)")
+                            .font(.system(size: 10)).foregroundStyle(.gray)
+                    }
+                    Spacer(minLength: 0)
+                    if testing.contains(preset.name) {
+                        ProgressView().scaleEffect(0.7)
+                    } else {
+                        Text(pings[preset.name].map { String(format: "%.0f ms", $0) } ?? "لا رد")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(pings[preset.name] == nil ? Theme.red : Theme.green)
+                    }
                 }
+            }.buttonStyle(.plain)
+            Button {
+                Task { await test(preset) }
+            } label: {
+                Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.cyan).frame(width: 28, height: 28)
+                    .background(Theme.cyan.opacity(0.10)).clipShape(Circle())
+                    .overlay(Circle().stroke(Theme.cyan.opacity(0.45)))
+            }.buttonStyle(.plain).disabled(testing.contains(preset.name))
+        }.padding(.horizontal, 8).frame(height: 40)
+            .background(selected ? Theme.green.opacity(0.08) : Theme.card2.opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .stroke(selected ? Theme.green.opacity(0.7) : Color.white.opacity(0.08),
+                        lineWidth: selected ? 1.4 : 1))
+    }
+
+    private func test(_ preset: (name: String, primary: String, secondary: String)) async {
+        testing.insert(preset.name)
+        let value = await NetTools.dnsPingAverage(ip: preset.primary, count: 2)
+        if let value { pings[preset.name] = value } else { pings.removeValue(forKey: preset.name) }
+        testing.remove(preset.name)
+    }
+    private func testAll() async {
+        guard !testingAll else { return }
+        testingAll = true
+        testing = Set(NetTools.dnsPresets.map(\.name))
+        await withTaskGroup(of: (String, Double?).self) { group in
+            for preset in NetTools.dnsPresets {
+                group.addTask { (preset.name, await NetTools.dnsPingAverage(ip: preset.primary, count: 2)) }
+            }
+            for await (name, value) in group {
+                if let value { pings[name] = value } else { pings.removeValue(forKey: name) }
+                testing.remove(name)
             }
         }
+        testingAll = false
     }
 }
 
 struct APNView: View {
     @EnvironmentObject var vm: RouterViewModel
     @State private var editing: APNProfile?
+    @State private var creating = false
     var body: some View {
         List {
             ForEach(vm.profiles) { profile in
@@ -241,13 +380,30 @@ struct APNView: View {
                         }.buttonStyle(.bordered)
                     }
                     Button { editing = profile } label: { Image(systemName: "pencil") }
+                }.swipeActions {
+                    if !profile.isDefault {
+                        Button(role: .destructive) {
+                            Task {
+                                await vm.run("جارٍ حذف APN…") {
+                                    try await vm.client.deleteAPN(id: profile.id)
+                                    return "حُذف \(profile.name)"
+                                }
+                                await vm.refreshProfiles()
+                            }
+                        } label: { Label("حذف", systemImage: "trash") }
+                    }
                 }
             }
+            Button("إضافة ملف APN جديد") { creating = true }
+                .disabled(!vm.connected)
             if vm.profiles.isEmpty { Text("اتصل بالمودم لعرض ملفات APN.").foregroundStyle(.gray) }
             Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
         }.navigationTitle("تغيير APN")
         .task { if vm.connected { await vm.refreshProfiles() } }
         .sheet(item: $editing) { profile in APNEditView(profile: profile) }
+        .sheet(isPresented: $creating) {
+            APNEditView(profile: APNProfile(id: "", name: "", apn: ""), creating: true)
+        }
     }
 }
 
@@ -255,6 +411,7 @@ struct APNEditView: View {
     @EnvironmentObject var vm: RouterViewModel
     @Environment(\.dismiss) var dismiss
     var profile: APNProfile
+    var creating = false
     @State private var name = ""; @State private var apn = ""; @State private var makeDefault = false
     var body: some View {
         NavigationStack {
@@ -265,14 +422,20 @@ struct APNEditView: View {
                 Button("حفظ على المودم") {
                     Task {
                         await vm.run("جارٍ حفظ APN…") {
-                            try await vm.client.updateAPN(id: profile.id, name: name, apn: apn,
-                                                          makeDefault: makeDefault)
-                            return "حُفظ APN على المودم"
+                            if creating {
+                                try await vm.client.createAPN(name: name, apn: apn,
+                                                              makeDefault: makeDefault)
+                            } else {
+                                try await vm.client.updateAPN(id: profile.id, name: name, apn: apn,
+                                                              makeDefault: makeDefault)
+                            }
+                            await vm.refreshProfiles()
+                            return "حُفظ APN على المودم وتحققنا منه"
                         }
                         dismiss()
                     }
                 }.disabled(!vm.connected || apn.isEmpty)
-            }.navigationTitle("تعديل APN")
+            }.navigationTitle(creating ? "ملف APN جديد" : "تعديل APN")
             .onAppear { name = profile.name; apn = profile.apn }
         }
     }
@@ -281,13 +444,13 @@ struct APNEditView: View {
 struct ATView: View {
     @EnvironmentObject var vm: RouterViewModel
     @State private var output = ""
-    private let commands = ["AT+CESQ", "AT+COPS?", "AT+ECELL", "AT+QTEMP"]
+    private let commands = ["AT+CESQ", "AT+COPS?", "AT+ECELL", "AT+QENG=\"neighbourcell\"", "AT+CFUN?", "AT+QTEMP"]
     var body: some View {
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: 8) {
                 Card {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("AT Commands").font(.headline).foregroundStyle(.white)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("AT Commands").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
                         Text("واجهة المودم لا تفتح طرفية AT حرة؛ الأوامر المضمّنة الآمنة فقط، وتُنفذ قراءتها من بيانات المودم الحية.")
                             .font(.caption).foregroundStyle(.gray)
                         ForEach(commands, id: \.self) { cmd in
@@ -309,6 +472,13 @@ struct ATView: View {
         case "AT+CESQ": output = "+CESQ: RSRP \(fmt(s.nrRsrp ?? s.rsrp)) RSRQ \(fmt(s.nrRsrq ?? s.rsrq)) SINR \(fmt(s.nrSinr ?? s.sinr))"
         case "AT+COPS?": output = "+COPS: \(s.networkType) \(s.nrBand.isEmpty ? s.band : s.nrBand)"
         case "AT+ECELL": output = "+ECELL: PCI \(s.nrPci.isEmpty ? s.pci : s.nrPci) ARFCN \(s.nrEarfcn.isEmpty ? s.earfcn : s.nrEarfcn)"
+        case "AT+QENG=\"neighbourcell\"":
+            await vm.refreshCells()
+            output = vm.cells.isEmpty ? "+QENG: لا خلايا مجاورة ظاهرة"
+                : vm.cells.prefix(8).map { "+QENG: \($0.type) \($0.band) PCI \($0.pci) ARFCN \($0.earfcn) RSRP \(fmt($0.rsrp))" }
+                    .joined(separator: "\n")
+        case "AT+CFUN?":
+            output = "+CFUN: \(await vm.client.mobileDataOn() == false ? 0 : 1) (بيانات المودم)"
         default: output = "حرارة المودم غير مكشوفة في واجهة HiLink لهذا الطراز."
         }
     }
@@ -316,10 +486,20 @@ struct ATView: View {
 
 struct BandsView: View {
     @EnvironmentObject var vm: RouterViewModel
+    @State private var supportedLTE: Set<BandOption>?
+    @State private var supportedNR: Set<BandOption>?
     var body: some View {
         Form {
-            Section("نطاقات 4G") { ForEach(Bands.lte) { band in toggle(band, in: $vm.selectedLTE) } }
-            Section("نطاقات 5G") { ForEach(Bands.nr) { band in toggle(band, in: $vm.selectedNR) } }
+            Section("نطاقات 4G") {
+                ForEach(Bands.lte.filter { supportedLTE?.contains($0) ?? true }) { band in
+                    toggle(band, in: $vm.selectedLTE)
+                }
+            }
+            Section("نطاقات 5G") {
+                ForEach(Bands.nr.filter { supportedNR?.contains($0) ?? true }) { band in
+                    toggle(band, in: $vm.selectedNR)
+                }
+            }
             Section {
                 Button("تطبيق قفل الترددات") {
                     Task { await vm.run("جارٍ تطبيق النطاقات…") {
@@ -337,11 +517,27 @@ struct BandsView: View {
                 Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
             }
         }.navigationTitle("إدارة الترددات")
+        .task {
+            if vm.connected {
+                if let current = try? await vm.client.currentBands() {
+                    // الكل مفتوح يظهر كاختيار فارغ عندنا، لا نعلّم كل النطاقات
+                    if current.lte.count < Bands.lte.count { vm.selectedLTE = current.lte }
+                    if current.nr.count < Bands.nr.count { vm.selectedNR = current.nr }
+                    vm.persist()
+                }
+                if let supported = await vm.client.supportedBands() {
+                    supportedLTE = supported.lte; supportedNR = supported.nr
+                }
+            }
+        }
     }
     private func toggle(_ band: BandOption, in set: Binding<Set<BandOption>>) -> some View {
         Toggle(band.label, isOn: Binding(
             get: { set.wrappedValue.contains(band) },
-            set: { on in if on { set.wrappedValue.insert(band) } else { set.wrappedValue.remove(band) } }))
+            set: { on in
+                if on { set.wrappedValue.insert(band) } else { set.wrappedValue.remove(band) }
+                vm.persist()
+            }))
     }
 }
 
@@ -361,7 +557,8 @@ struct CellLockView: View {
                 Button("قفل على الخلية") {
                     Task { await vm.run("جارٍ قفل الخلية…") {
                         try await vm.client.lockCell(freq: freq, band: band, cellId: cellId, isNR: isNR)
-                        return "قُفلت الخلية على المودم"
+                        vm.saveCellLock(SavedCellLock(freq: freq, band: band, cellId: cellId, isNR: isNR))
+                        return "قُفلت الخلية على المودم وحُفظت"
                     } }
                 }.disabled(!vm.connected || vm.busy)
                 Button("إلغاء قفل الخلية") {
@@ -370,6 +567,27 @@ struct CellLockView: View {
                     } }
                 }.disabled(!vm.connected || vm.busy)
                 Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
+            }
+            Section("قفلات محفوظة (المثبت مسبقاً)") {
+                ForEach(vm.savedCellLocks) { lock in
+                    HStack {
+                        Button(lock.title) {
+                            freq = lock.freq; band = lock.band; cellId = lock.cellId; isNR = lock.isNR
+                        }
+                        Spacer()
+                        Button("قفل") {
+                            Task { await vm.run("جارٍ قفل الخلية…") {
+                                try await vm.client.lockCell(freq: lock.freq, band: lock.band,
+                                                             cellId: lock.cellId, isNR: lock.isNR)
+                                return "قُفلت \(lock.title)"
+                            } }
+                        }.buttonStyle(.bordered).disabled(!vm.connected || vm.busy)
+                    }
+                }.onDelete { vm.savedCellLocks.remove(atOffsets: $0); vm.persist() }
+                if vm.savedCellLocks.isEmpty { Text("لا قفلات محفوظة بعد.").foregroundStyle(.gray) }
+                Button("حفظ البيانات الحالية كقفل") {
+                    vm.saveCellLock(SavedCellLock(freq: freq, band: band, cellId: cellId, isNR: isNR))
+                }.disabled(freq.isEmpty || cellId.isEmpty)
             }
             Section("من الخلايا الظاهرة") {
                 ForEach(vm.cells) { cell in
@@ -404,10 +622,13 @@ struct NetworkModeView: View {
 struct HostsView: View {
     @EnvironmentObject var vm: RouterViewModel
     @State private var tab = "الكل"
+    @State private var renaming: ConnectedHost?
+    @State private var newName = ""
     private var filtered: [ConnectedHost] {
         switch tab {
         case "محظور": return vm.hosts.filter { vm.blockedMACs.contains($0.mac) }
-        case "لاسلكي": return vm.hosts
+        case "لاسلكي": return vm.hosts.filter { !$0.isWired }
+        case "سلكي": return vm.hosts.filter { $0.isWired }
         default: return vm.hosts
         }
     }
@@ -430,12 +651,20 @@ struct HostsView: View {
                                 if blocked { vm.blockedMACs.removeAll { $0 == host.mac } }
                                 else { vm.blockedMACs.append(host.mac) }
                                 vm.persist()
+                                let previous = vm.blockedMACs
                                 await vm.run("جارٍ تطبيق حظر الجهاز…") {
-                                    try await vm.client.setBlockedMACs(vm.blockedMACs)
+                                    do {
+                                        try await vm.client.setBlockedMACs(vm.blockedMACs)
+                                    } catch {
+                                        vm.blockedMACs = previous; vm.persist(); throw error
+                                    }
                                     return blocked ? "أُلغي حظر \(host.name)" : "حُظر \(host.name) من المودم"
                                 }
                             }
                         }.buttonStyle(.bordered).tint(blocked ? Theme.green : Theme.red)
+                        Button { renaming = host; newName = host.name } label: {
+                            Image(systemName: "pencil")
+                        }.disabled(!vm.connected)
                     }
                 }
                 if filtered.isEmpty { Text("لا أجهزة ظاهرة. اتصل بالمودم أولاً.").foregroundStyle(.gray) }
@@ -443,6 +672,23 @@ struct HostsView: View {
             }
         }.navigationTitle("الأجهزة المرتبطة")
         .task { if vm.connected { await vm.refreshHosts() } }
+        .alert("تغيير اسم الجهاز", isPresented: Binding(
+            get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("الاسم الجديد", text: $newName)
+            Button("إلغاء", role: .cancel) { renaming = nil }
+            Button("حفظ على المودم") {
+                if let host = renaming {
+                    Task {
+                        await vm.run("جارٍ تغيير اسم الجهاز…") {
+                            try await vm.client.renameHost(mac: host.mac, name: newName)
+                            return "تغيّر اسم الجهاز إلى \(newName)"
+                        }
+                        await vm.refreshHosts()
+                    }
+                }
+                renaming = nil
+            }
+        }
     }
 }
 
@@ -463,23 +709,40 @@ struct SMSView: View {
                     TextField("الرقم", text: $phone).keyboardType(.phonePad)
                     TextField("النص", text: $text)
                     Button("إرسال SMS من الشريحة") {
-                        Task { await vm.run("جارٍ الإرسال…") {
-                            try await vm.client.sendSMS(phone: phone, text: text)
-                            return "أُرسلت الرسالة"
-                        } }
+                        Task {
+                            await vm.run("جارٍ الإرسال…") {
+                                try await vm.client.sendSMS(phone: phone, text: text)
+                                return "أُرسلت الرسالة من الشريحة"
+                            }
+                            text = ""; await vm.refreshMessages()
+                        }
                     }.disabled(!vm.connected || vm.busy || phone.isEmpty || text.isEmpty)
                 }
-                Section("الوارد") {
+                Section("الوارد (غير المقروءة: \(vm.smsUnread))") {
                     ForEach(filtered) { msg in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(msg.phone).bold()
                             Text(msg.content).font(.subheadline)
                             Text(msg.date).font(.caption).foregroundStyle(.gray)
                         }.swipeActions {
+                            if !msg.isRead {
+                                Button {
+                                    Task {
+                                        await vm.run("جارٍ التعليم كمقروءة…") {
+                                            try await vm.client.markSMSRead(index: msg.id)
+                                            return "عُلّمت كمقروءة"
+                                        }
+                                        await vm.refreshMessages()
+                                    }
+                                } label: { Label("مقروءة", systemImage: "envelope.open") }
+                            }
                             Button(role: .destructive) {
-                                Task { await vm.run("جارٍ الحذف…") {
-                                    try await vm.client.deleteSMS(index: msg.id); return "حُذفت الرسالة"
-                                } }
+                                Task {
+                                    await vm.run("جارٍ الحذف…") {
+                                        try await vm.client.deleteSMS(index: msg.id); return "حُذفت الرسالة"
+                                    }
+                                    await vm.refreshMessages()
+                                }
                             } label: { Label("حذف", systemImage: "trash") }
                         }
                     }
@@ -523,6 +786,11 @@ struct BlockedSitesView: View {
             }
             Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
         }.navigationTitle("حظر المواقع")
+        .task {
+            if vm.connected, let sites = try? await vm.client.blockedSites(), !sites.isEmpty {
+                vm.blockedSites = sites; vm.persist()
+            }
+        }
     }
     private func apply() {
         Task { await vm.run("جارٍ تطبيق حظر المواقع…") {
@@ -592,6 +860,7 @@ struct GameTurboView: View {
                 .font(.caption).foregroundStyle(.gray)
             Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
         }.navigationTitle("GameTurbo")
+        .task { if vm.connected, let v = await vm.client.gameTurboStatus() { on = v } }
     }
 }
 
@@ -625,7 +894,10 @@ struct UPnPView: View {
             }
             Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
         }.navigationTitle("UPnP / DMZ")
-        .task { if let v = try? await vm.client.upnpStatus() { upnp = v } }
+        .task {
+            if let v = try? await vm.client.upnpStatus() { upnp = v }
+            if let d = await vm.client.dmzStatus() { dmz = d.enabled; dmzIP = d.ip }
+        }
     }
 }
 
@@ -667,6 +939,11 @@ struct PortsView: View {
             }
             Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
         }.navigationTitle("تحويل المنافذ")
+        .task {
+            if vm.connected, let rules = try? await vm.client.portRules(), !rules.isEmpty {
+                vm.portRules = rules; vm.persist()
+            }
+        }
     }
     private func apply() {
         Task { await vm.run("جارٍ تطبيق المنافذ…") {
@@ -680,10 +957,10 @@ struct QRView: View {
     @EnvironmentObject var vm: RouterViewModel
     var body: some View {
         VStack(spacing: 16) {
-            Text("QR ID للجهاز").font(.headline).foregroundStyle(.white)
+            Text("QR ID للجهاز").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
             if let image = qrImage("http://\(vm.selected?.host ?? "192.168.8.1")") {
                 Image(uiImage: image).interpolation(.none).resizable()
-                    .frame(width: 220, height: 220).background(Color.white)
+                    .frame(width: 180, height: 180).background(Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
             }
             Text(vm.selected?.host ?? "192.168.8.1").foregroundStyle(.gray)
@@ -705,6 +982,8 @@ struct QRView: View {
 
 struct ApplySettingsView: View {
     @EnvironmentObject var vm: RouterViewModel
+    @State private var backupText = ""
+    @State private var importText = ""
     var body: some View {
         Form {
             Section("تطبيق دفعة واحدة على المودم") {
@@ -722,6 +1001,19 @@ struct ApplySettingsView: View {
                         return "طُبّقت كل الإعدادات على المودم"
                     } }
                 }.disabled(!vm.connected || vm.busy)
+            }
+            Section("نسخة احتياطية لإعدادات التطبيق") {
+                Button("إنشاء نسخة (بدون كلمات مرور)") { backupText = vm.exportBackup() }
+                if !backupText.isEmpty {
+                    ShareLink(item: backupText) { Text("مشاركة النسخة") }
+                    Text(backupText).font(.system(.caption2, design: .monospaced))
+                        .textSelection(.enabled).lineLimit(6)
+                }
+                TextField("الصق نسخة للاستيراد", text: $importText, axis: .vertical)
+                Button("استيراد النسخة") {
+                    vm.statusMessage = vm.importBackup(importText)
+                        ? "استُوردت الإعدادات" : "النسخة غير صالحة"
+                }.disabled(importText.isEmpty)
             }
             Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
         }.navigationTitle("تطبيق الإعدادات")

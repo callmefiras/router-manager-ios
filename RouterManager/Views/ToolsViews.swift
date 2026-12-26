@@ -1,4 +1,5 @@
 import SwiftUI
+import AudioToolbox
 
 struct CellsView: View {
     @EnvironmentObject var vm: RouterViewModel
@@ -105,7 +106,7 @@ struct CellsView: View {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 15, weight: .bold))
                 Text(title).font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
-            }.foregroundStyle(color).frame(maxWidth: .infinity).frame(height: 52)
+            }.foregroundStyle(color).frame(maxWidth: .infinity).frame(height: 46)
                 .background(color.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.45)))
         }.buttonStyle(.plain)
@@ -152,14 +153,17 @@ struct CellsView: View {
                                                      band: c.band.filter(\.isNumber),
                                                      cellId: c.pci,
                                                      isNR: c.type == "5G" || c.band.hasPrefix("N"))
-                        return "قُفلت الخلية PCI \(c.pci)"
+                        vm.saveCellLock(SavedCellLock(freq: c.earfcn, band: c.band.filter(\.isNumber),
+                                                      cellId: c.pci,
+                                                      isNR: c.type == "5G" || c.band.hasPrefix("N")))
+                        return "قُفلت الخلية PCI \(c.pci) وحُفظت"
                     } }
                 }
                 NavigationLink { CellLockView() } label: {
                     VStack(spacing: 3) {
                         Image(systemName: "list.bullet").font(.system(size: 15, weight: .bold))
                         Text("عرض المثبت مسبقاً").font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
-                    }.foregroundStyle(Theme.cyan).frame(maxWidth: .infinity).frame(height: 52)
+                    }.foregroundStyle(Theme.cyan).frame(maxWidth: .infinity).frame(height: 46)
                         .background(Theme.cyan.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.cyan.opacity(0.45)))
                 }.buttonStyle(.plain)
@@ -179,6 +183,8 @@ struct AntennaView: View {
     @Environment(\.dismiss) var dismiss
     @State private var hideSecondary = false
     @State private var duration = 60
+    @State private var soundOn = true
+    @State private var lastBest: Double?
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -187,6 +193,8 @@ struct AntennaView: View {
                         Button(hideSecondary ? "إظهار الثانوي" : "إخفاء الثانوي") { hideSecondary.toggle() }
                             .buttonStyle(.bordered)
                         Button("\(duration) ث") { duration = duration == 60 ? 30 : (duration == 30 ? 120 : 60) }
+                            .buttonStyle(.bordered)
+                        Button(soundOn ? "الصوت: يعمل" : "الصوت: صامت") { soundOn.toggle() }
                             .buttonStyle(.bordered)
                         NavigationLink { SettingsView() } label: { Text("طريقة عرض الترددات") }
                             .buttonStyle(.bordered)
@@ -217,8 +225,18 @@ struct AntennaView: View {
                 }
             }
             .task {
-                while !Task.isCancelled {
-                    if vm.connected { await vm.refreshSignal() }
+                let end = Date().addingTimeInterval(TimeInterval(duration))
+                while !Task.isCancelled && Date() < end {
+                    if vm.connected {
+                        await vm.refreshSignal()
+                        // تنبيه صوتي عند تحسّن واضح أثناء التوجيه
+                        if let current = vm.signal.nrRsrp ?? vm.signal.rsrp {
+                            if soundOn, let last = lastBest, current >= last + 3 {
+                                AudioServicesPlaySystemSound(1057)
+                            }
+                            lastBest = max(lastBest ?? current, current)
+                        }
+                    }
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                 }
             }
@@ -245,7 +263,7 @@ struct AntennaView: View {
     private func metric(_ label: String, _ v: Double?, _ field: String) -> some View {
         VStack(spacing: 6) {
             Text(label).font(.caption).foregroundStyle(.gray)
-            Text(fmt(v)).font(.title.bold()).foregroundStyle(Theme.metricColor(field, v))
+            Text(fmt(v)).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.metricColor(field, v))
             Sparkline(values: vm.signalHistory, color: Theme.metricColor(field, v))
                 .frame(height: 36)
         }.frame(maxWidth: .infinity).padding(10)
@@ -305,13 +323,13 @@ struct SpeedView: View {
                 Card {
                     VStack(spacing: 12) {
                         HStack {
-                            VStack { Text(ping.map { String(format: "%.0f", $0) } ?? "—").font(.title.bold()).foregroundStyle(.white)
+                            VStack { Text(ping.map { String(format: "%.0f", $0) } ?? "—").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
                                 Text("بنق ms").font(.caption).foregroundStyle(.gray) }
                             Spacer()
-                            VStack { Text(String(format: "%.1f", down)).font(.title.bold()).foregroundStyle(Theme.green)
+                            VStack { Text(String(format: "%.1f", down)).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.green)
                                 Text("تنزيل Mbps").font(.caption).foregroundStyle(.gray) }
                             Spacer()
-                            VStack { Text(String(format: "%.1f", up)).font(.title.bold()).foregroundStyle(Theme.accent)
+                            VStack { Text(String(format: "%.1f", up)).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.accent)
                                 Text("رفع Mbps").font(.caption).foregroundStyle(.gray) }
                         }
                         Button(running ? "جارٍ القياس…" : "ابدأ القياس الحقيقي") { Task { await measure() } }
@@ -324,7 +342,7 @@ struct SpeedView: View {
                 }
                 Card {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("بنق الخوادم").font(.headline).foregroundStyle(.white)
+                        Text("بنق الخوادم").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
                         ForEach(serverPings, id: \.0) { item in
                             RowItem(title: item.0, value: item.1.map { String(format: "%.0f ms", $0) } ?? "لا رد")
                         }
@@ -332,7 +350,7 @@ struct SpeedView: View {
                 }
                 Card {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("السجل").font(.headline).foregroundStyle(.white)
+                        Text("السجل").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
                         ForEach(vm.speedHistory.prefix(10)) { r in
                             RowItem(title: r.date.formatted(date: .abbreviated, time: .shortened),
                                     value: String(format: "%.0fms • %.1f/%.1f", r.pingMs, r.downloadMbps, r.uploadMbps))
@@ -363,6 +381,9 @@ struct OptimizerView: View {
     @State private var auto = true
     @State private var depth = "متوسط"
     @State private var server = "عالمي"
+    @State private var customServer = ""
+    @State private var manualCombo: String?
+    @AppStorage("optimizerBestCombo") private var rememberedBest = ""
     private let combos: [(String, Set<BandOption>, Set<BandOption>)] = [
         ("N78P(5G)", [], [BandOption(number: 78, isNR: true)]),
         ("N77P+N78S(5G)", [], [BandOption(number: 77, isNR: true), BandOption(number: 78, isNR: true)]),
@@ -375,7 +396,7 @@ struct OptimizerView: View {
             VStack(spacing: 16) {
                 Card {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("محسّن الشبكة").font(.headline).foregroundStyle(.white)
+                        Text("محسّن الشبكة").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
                         Picker("الوضع", selection: $auto) {
                             Text("تلقائي").tag(true); Text("يدوي").tag(false)
                         }.pickerStyle(.segmented)
@@ -385,13 +406,32 @@ struct OptimizerView: View {
                         Picker("اختر السيرفر", selection: $server) {
                             ForEach(["عالمي", "ألعاب", "مخصص"], id: \.self) { Text($0).tag($0) }
                         }.pickerStyle(.segmented)
+                        if server == "مخصص" {
+                            TextField("https://example.com", text: $customServer)
+                                .font(.caption).autocorrectionDisabled()
+                                .textFieldStyle(.roundedBorder)
+                        }
                         ForEach(Array(combos.enumerated()), id: \.offset) { _, combo in
-                            HStack {
-                                Text(combo.0).font(.caption.bold()).foregroundStyle(.white)
-                                Spacer()
-                                Text("سيناريو").font(.caption2).foregroundStyle(.gray)
-                            }.padding(10).background(Theme.card2)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                            Button {
+                                if !auto { manualCombo = combo.0 }
+                            } label: {
+                                HStack {
+                                    Text(combo.0).font(.caption.bold()).foregroundStyle(.white)
+                                    if rememberedBest == combo.0 {
+                                        Text("الأفضل سابقاً").font(.caption2.bold())
+                                            .foregroundStyle(Theme.green)
+                                    }
+                                    Spacer()
+                                    Text(!auto && manualCombo == combo.0 ? "مختار" : "سيناريو")
+                                        .font(.caption2).foregroundStyle(.gray)
+                                }.padding(10)
+                                    .background(!auto && manualCombo == combo.0
+                                                ? Theme.green.opacity(0.12) : Theme.card2)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    .overlay(RoundedRectangle(cornerRadius: 12)
+                                        .stroke(!auto && manualCombo == combo.0
+                                                ? Theme.green.opacity(0.7) : Color.clear))
+                            }.buttonStyle(.plain)
                         }
                         HStack {
                             Button(running ? "جارٍ الاختبار…" : "Start Test") { Task { await optimize() } }
@@ -416,34 +456,56 @@ struct OptimizerView: View {
     }
     private func optimize() async {
         running = true; log = []
+        let originalLTE = vm.selectedLTE, originalNR = vm.selectedNR
+        let pingURL: String
+        switch server {
+        case "ألعاب": pingURL = NetTools.gameServers.last?.url ?? "https://www.cloudflare.com"
+        case "مخصص": pingURL = customServer.hasPrefix("http") ? customServer : "https://\(customServer)"
+        default: pingURL = "https://www.cloudflare.com"
+        }
+        var ordered = combos
+        if auto, let i = ordered.firstIndex(where: { $0.0 == rememberedBest }), i > 0 {
+            ordered.insert(ordered.remove(at: i), at: 0) // ذاكرة الأفضل على هذا البرج أولاً
+        }
+        let limit = auto ? (depth == "سريع" ? 3 : depth == "عميق" ? ordered.count : 4) : ordered.count
+        let waitSeconds: UInt64 = depth == "سريع" ? 4 : depth == "عميق" ? 10 : 6
         var best: (String, Double, Set<BandOption>, Set<BandOption>)?
-        for combo in combos {
+        for combo in ordered.prefix(limit) {
             if !running { break }
+            if !auto && manualCombo != nil && manualCombo != combo.0 { continue }
             log.append("تجربة: \(combo.0)…")
             do {
                 try await vm.client.setBands(lte: combo.1, nr: combo.2, mode: .auto)
-                try await Task.sleep(nanoseconds: 6_000_000_000)
-                let p = await NetTools.pingAverage(url: "https://www.cloudflare.com", count: 3) ?? 9999
+                try await Task.sleep(nanoseconds: waitSeconds * 1_000_000_000)
+                if !running { break }
+                let p = await NetTools.pingAverage(url: pingURL, count: 3) ?? 9999
+                let down = depth == "سريع" ? 0 : await NetTools.downloadSpeed()
                 let s = (try? await vm.client.signal())?.score ?? 0
-                log.append("• \(combo.0): بنق \(String(format: "%.0f", p))ms، إشارة \(s)/100")
-                if best == nil || p < best!.1 { best = (combo.0, p, combo.1, combo.2) }
+                // الدرجة: بنق أقل وسرعة وإشارة أعلى
+                let score = p - down * 0.5 - Double(s) * 0.3
+                log.append("• \(combo.0): بنق \(String(format: "%.0f", p))ms، تنزيل \(String(format: "%.1f", down))Mbps، إشارة \(s)/100")
+                if best == nil || score < best!.1 { best = (combo.0, score, combo.1, combo.2) }
             } catch {
                 log.append("• \(combo.0): فشلت (\(error.localizedDescription))")
             }
         }
-        if let best {
+        if !running {
+            // إيقاف المستخدم: تراجع كامل للنطاقات الأصلية، لا تثبيت جزئي
+            try? await vm.client.setBands(lte: originalLTE, nr: originalNR, mode: .auto)
+            log.append("أُوقف الاختبار ورجعنا للنطاقات الأصلية.")
+        } else if let best {
             try? await vm.client.setBands(lte: best.2, nr: best.3, mode: .auto)
-            vm.selectedLTE = best.2; vm.selectedNR = best.3
-            log.append("الأفضل: \(best.0) — طُبّق وثُبّت.")
+            vm.selectedLTE = best.2; vm.selectedNR = best.3; vm.persist()
+            rememberedBest = best.0
+            log.append("الأفضل: \(best.0) — طُبّق وثُبّت وحُفظ للمرة القادمة.")
         } else {
-            try? await vm.client.setBands(lte: [], nr: [], mode: .auto)
-            log.append("فشلت كل التركيبات، رجعنا للتلقائي.")
+            try? await vm.client.setBands(lte: originalLTE, nr: originalNR, mode: .auto)
+            log.append("فشلت كل التركيبات، رجعنا للنطاقات الأصلية.")
         }
         running = false
         await vm.refreshSignal()
     }
 }
-
 struct GuidesView: View {
     @State private var query = ""
     private let guides: [(String, String)] = [
@@ -501,7 +563,7 @@ struct SettingsView: View {
     private var displayModes: some View {
         VStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("طريقة عرض الترددات").font(.headline).foregroundStyle(Theme.purple)
+                Text("طريقة عرض الترددات").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.purple)
                 Text("هذه الترددات غير صحيحة فقط لمعرفة طريقة عرض الوضع المتقدم لاختيار طريقة العرض المناسبة لمستخدم التطبيق. اضغط أي خانة لإخفائها فتصير شفافة وتختفي من الرئيسية، واضغطها مرة ثانية لترجع.")
                     .font(.caption).foregroundStyle(Theme.red)
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -540,27 +602,27 @@ struct SettingsView: View {
 
     private var savedDevices: some View {
         Card(border: Theme.green.opacity(0.45)) {
-            VStack(spacing: 14) {
+            VStack(spacing: 9) {
                 HStack {
-                    Text("\(vm.devices.count)").font(.headline).foregroundStyle(Theme.green)
-                        .frame(width: 52, height: 52)
+                    Text("\(vm.devices.count)").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.green)
+                        .frame(width: 40, height: 40)
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.green.opacity(0.5)))
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text("الاجهزة المحفوظة").font(.headline).foregroundStyle(Theme.green)
+                        Text("الاجهزة المحفوظة").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.green)
                         Text("SAVED DEVICES").font(.caption2).foregroundStyle(.gray)
                     }
                 }
                 ForEach(vm.devices) { device in
-                    VStack(spacing: 12) {
-                        HStack(spacing: 12) {
+                    VStack(spacing: 8) {
+                        HStack(spacing: 9) {
                             Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.title2).foregroundStyle(.white)
-                                .frame(width: 56, height: 56)
+                                .font(.system(size: 16)).foregroundStyle(.white)
+                                .frame(width: 42, height: 42)
                                 .background(Theme.orange.opacity(0.25))
                                 .clipShape(RoundedRectangle(cornerRadius: 14))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(device.name).font(.headline).foregroundStyle(Theme.orange)
+                                Text(device.name).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.orange)
                                 Text("IP  \(device.host)").font(.caption).foregroundStyle(.gray)
                             }
                             Spacer()
@@ -593,7 +655,7 @@ struct SettingsView: View {
                                 Image(systemName: "trash").frame(maxWidth: .infinity)
                             }.buttonStyle(.bordered).tint(Theme.red)
                         }
-                    }.padding(14).background(Theme.card2)
+                    }.padding(10).background(Theme.card2)
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                 }
                 Button { showAdd = true } label: {
@@ -604,8 +666,8 @@ struct SettingsView: View {
                             Text("اضافة").bold().foregroundStyle(Theme.green)
                             Text("Router").font(.caption).foregroundStyle(.gray)
                         }
-                        Image(systemName: "plus").font(.title3.bold()).foregroundStyle(Theme.green)
-                            .frame(width: 52, height: 52)
+                        Image(systemName: "plus").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.green)
+                            .frame(width: 40, height: 40)
                             .background(Theme.green.opacity(0.15))
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                     }.padding(12)
@@ -629,7 +691,7 @@ struct SettingsView: View {
                         Text("AUTO CONNECT").font(.caption2).foregroundStyle(.gray)
                     }
                     Image(systemName: "laptopcomputer.and.iphone").foregroundStyle(Theme.green)
-                }.padding(.vertical, 12)
+                }.padding(.vertical, 8)
                 Divider().background(Color.white.opacity(0.2))
                 HStack {
                     Text("ثانية").foregroundStyle(.gray)
@@ -644,7 +706,7 @@ struct SettingsView: View {
                         Text("REFRESH INTERVAL").font(.caption2).foregroundStyle(.gray)
                     }
                     Image(systemName: "arrow.clockwise").foregroundStyle(Theme.accent)
-                }.padding(.vertical, 12)
+                }.padding(.vertical, 8)
                 Divider().background(Color.white.opacity(0.2))
                 HStack {
                     Picker("", selection: Binding(get: { vm.language },
@@ -657,7 +719,7 @@ struct SettingsView: View {
                         Text("LANGUAGE").font(.caption2).foregroundStyle(.gray)
                     }
                     Image(systemName: "globe").foregroundStyle(Theme.accent)
-                }.padding(.vertical, 12)
+                }.padding(.vertical, 8)
                 Divider().background(Color.white.opacity(0.2))
                 HStack {
                     Picker("", selection: Binding(get: { vm.themeName },
@@ -670,7 +732,7 @@ struct SettingsView: View {
                         Text("APPEARANCE").font(.caption2).foregroundStyle(.gray)
                     }
                     Image(systemName: "paintpalette.fill").foregroundStyle(Theme.purple)
-                }.padding(.vertical, 12)
+                }.padding(.vertical, 8)
             }
         }
     }
@@ -680,11 +742,11 @@ struct SettingsView: View {
             HStack {
                 Spacer()
                 Text("الدعم الفني عبر واتساب").bold().foregroundStyle(Theme.green)
-                Image(systemName: "message.fill").font(.title2).foregroundStyle(Theme.green)
-                    .frame(width: 56, height: 56)
+                Image(systemName: "message.fill").font(.system(size: 16)).foregroundStyle(Theme.green)
+                    .frame(width: 42, height: 42)
                     .background(Theme.green.opacity(0.15))
                     .clipShape(RoundedRectangle(cornerRadius: 16))
-            }.padding(14)
+            }.padding(10)
         }.buttonStyle(.plain)
             .background(Theme.green.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 18))
@@ -697,10 +759,10 @@ struct SettingsView: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("حول التطبيق").bold().foregroundStyle(.white)
-                    Text("مدير الراوتر - الإصدار 1.1").font(.caption).foregroundStyle(.gray)
+                    Text("مدير الراوتر - الإصدار 2.1").font(.caption).foregroundStyle(.gray)
                     Text("كل الميزات مفتوحة بدون اشتراك").font(.caption).foregroundStyle(Theme.green)
                 }
-                Image(systemName: "info.circle.fill").font(.title).foregroundStyle(.gray)
+                Image(systemName: "info.circle.fill").font(.system(size: 20)).foregroundStyle(.gray)
             }
         }
     }

@@ -73,15 +73,15 @@ struct ServiceTile: View {
     var color: Color = Theme.accent
     var body: some View {
         VStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 23, weight: .semibold)).foregroundStyle(color)
-                .frame(height: 28)
+            Image(systemName: icon).font(.system(size: 20, weight: .semibold)).foregroundStyle(color)
+                .frame(height: 24)
             Text(title).font(.system(size: 12, weight: .bold)).foregroundStyle(color)
                 .multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.8)
             if !subtitle.isEmpty {
                 Text(subtitle).font(.system(size: 9)).foregroundStyle(.gray)
                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
             }
-        }.frame(maxWidth: .infinity, minHeight: 92).padding(.horizontal, 4).padding(.vertical, 7)
+        }.frame(maxWidth: .infinity, minHeight: 84).padding(.horizontal, 4).padding(.vertical, 7)
             .background(color.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(color.opacity(0.42)))
     }
@@ -373,10 +373,10 @@ struct ProcessingOverlay: View {
         ZStack {
             Color.black.opacity(0.65).ignoresSafeArea()
             VStack(spacing: 16) {
-                Image(systemName: "wifi.router.fill").font(.largeTitle).foregroundStyle(Theme.accent)
+                Image(systemName: "wifi.router.fill").font(.system(size: 24)).foregroundStyle(Theme.accent)
                 Text("جاري المعالجة، الرجاء الانتظار...").foregroundStyle(.white).bold()
                 ProgressView().tint(Theme.accent)
-            }.padding(28).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 20))
+            }.padding(18).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 20))
         }
     }
 }
