@@ -70,7 +70,7 @@ struct ServicesView: View {
                     section("الفحص والقياسات", "SCAN & OPTIMIZATION", icon: "waveform.path.ecg") {
                         VStack(spacing: 8) {
                             HStack(spacing: 8) {
-                                navTile("seal.fill", "التحسين الذكي", "أفضل بنق وسرعة", Theme.green) { OptimizerView() }
+                                navTile("seal.fill", "التحسين الذكي", "ضغطة وحدة: IP وDNS وخلية", Theme.green) { OptimizerView() }
                                 navTile("list.bullet.rectangle.fill", "فحص الترددات",
                                         "عرض الترددات المدعومة في منطقتك مع تفاصيلها", Theme.purple) { CellsView() }
                             }

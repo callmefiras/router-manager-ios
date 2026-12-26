@@ -562,6 +562,22 @@ struct SpeedView: View {
     }
 }
 
+// MARK: - تحسين بضغطة وحدة
+private struct OneClickSnapshot: Codable {
+    var lte: [Int] = []; var nr: [Int] = []; var mode: String = "00"
+    var dnsManual: Bool = false; var dnsPrimary: String = ""; var dnsSecondary: String = ""
+    var cellKnown: Bool = false; var cellLocked: Bool = false
+    var cellFreq: String = ""; var cellBand: String = ""; var cellId: String = ""; var cellIsNR: Bool = false
+    var touchedDNS: Bool = false; var touchedBands: Bool = false; var touchedCell: Bool = false
+    var savedAt: Date = Date()
+}
+private struct OneClickMeasurement {
+    var ping: Double; var down: Double; var up: Double; var signal: Int
+    var summary: String {
+        "بنق \(String(format: "%.0f", ping))ms • تنزيل \(String(format: "%.1f", down)) • رفع \(String(format: "%.1f", up)) Mbps • إشارة \(signal)/100"
+    }
+}
+
 struct OptimizerView: View {
     @EnvironmentObject var vm: RouterViewModel
     @State private var log: [String] = []
@@ -572,6 +588,24 @@ struct OptimizerView: View {
     @State private var customServer = ""
     @State private var manualCombo: String?
     @AppStorage("optimizerBestCombo") private var rememberedBest = ""
+    // تحسين بضغطة وحدة: أهداف يحددها فراس وتُحفظ
+    @AppStorage("oneClickTargetDown") private var targetDownText = "100"
+    @AppStorage("oneClickTargetUp") private var targetUpText = "20"
+    @AppStorage("oneClickTargetPing") private var targetPingText = "50"
+    @AppStorage("oneClickMaxIPAttempts") private var maxIPAttempts = 3
+    @AppStorage("oneClickIncludeIP") private var includeIP = true
+    @AppStorage("oneClickIncludeDNS") private var includeDNS = true
+    @AppStorage("oneClickIncludeBands") private var includeBands = true
+    @AppStorage("oneClickIncludeCell") private var includeCell = true
+    @AppStorage("oneClickSnapshot") private var snapshotText = ""
+    @State private var oneClickRunning = false
+    @State private var stopOneClick = false
+    @State private var oneClickLog: [String] = []
+    @State private var oneClickStatus = "جاهز"
+    private var savedSnapshot: OneClickSnapshot? {
+        guard let data = snapshotText.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(OneClickSnapshot.self, from: data)
+    }
     private let combos: [(String, Set<BandOption>, Set<BandOption>)] = [
         ("N78P(5G)", [], [BandOption(number: 78, isNR: true)]),
         ("N77P+N78S(5G)", [], [BandOption(number: 77, isNR: true), BandOption(number: 78, isNR: true)]),
@@ -581,6 +615,7 @@ struct OptimizerView: View {
     ]
     var body: some View {
         AppScreen(title: "التحسين الذكي", subtitle: "NETWORK OPTIMIZER") {
+                oneClickCard
                 Card {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("محسّن الشبكة").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
@@ -625,7 +660,7 @@ struct OptimizerView: View {
                         HStack(spacing: 8) {
                             AppButton(title: running ? "جارٍ الاختبار…" : "Start Test",
                                       icon: "play.fill", color: Theme.green,
-                                      enabled: !running && vm.connected) {
+                                      enabled: !running && !oneClickRunning && vm.connected) {
                                 Task { await optimize() }
                             }
                             AppButton(title: "Stop Test", icon: "stop.fill",
@@ -648,6 +683,414 @@ struct OptimizerView: View {
                         if log.isEmpty { Text("لا نتائج بعد.").font(.caption).foregroundStyle(.gray) }
                     }
                 }
+        }
+    }
+    // MARK: واجهة الضغطة الوحدة
+    private var oneClickCard: some View {
+        Card(border: Theme.green.opacity(0.45)) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("تحسين بضغطة وحدة").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                        Text("IP + DNS + ترددات + خلية حتى هدفك").font(.system(size: 11)).foregroundStyle(.gray)
+                    }
+                    Spacer(minLength: 0)
+                    Text(oneClickRunning ? "يعمل" : oneClickStatus)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(oneClickRunning ? Theme.orange : Theme.green)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 8) {
+                    AppField(label: "هدف التنزيل Mbps", placeholder: "100", text: $targetDownText, keyboard: .decimalPad)
+                    AppField(label: "هدف الرفع Mbps", placeholder: "20", text: $targetUpText, keyboard: .decimalPad)
+                    AppField(label: "أعلى بنق ms", placeholder: "50", text: $targetPingText, keyboard: .decimalPad)
+                }
+                Text("أقصى محاولات تغيير IP").font(.system(size: 11)).foregroundStyle(.gray)
+                AppSegmented(options: [("1", 1), ("2", 2), ("3", 3), ("4", 4), ("5", 5)],
+                             selection: $maxIPAttempts, color: Theme.green)
+                AppToggleRow(title: "تغيير IP", subtitle: "يعيد اتصال المودم ويتحقق من العنوان الجديد", isOn: $includeIP)
+                AppToggleRow(title: "اختيار DNS", subtitle: "يقيس المزودين ويطبق الأسرع فعلياً", isOn: $includeDNS, color: Theme.purple)
+                AppToggleRow(title: "ضبط الترددات", subtitle: "يجرب تركيبات 4G/5G ويبقي الأفضل", isOn: $includeBands, color: Theme.cyan)
+                AppToggleRow(title: "ضبط الخلية", subtitle: "يجرب أقوى الخلايا المجاورة ويقفل الأفضل", isOn: $includeCell, color: Theme.orange)
+                if savedSnapshot != nil && !oneClickRunning {
+                    Text("عندك إعدادات أصلية محفوظة من آخر تشغيل. ارجع لها أو اعتمد الحالي قبل تشغيل جديد.")
+                        .font(.caption).foregroundStyle(Theme.orange)
+                }
+                HStack(spacing: 8) {
+                    AppButton(title: oneClickRunning ? "جارٍ التحسين…" : "ابدأ بضغطة وحدة",
+                              icon: "bolt.fill", color: Theme.green,
+                              enabled: !oneClickRunning && !running && vm.connected && savedSnapshot == nil) {
+                        Task { await runOneClick() }
+                    }
+                    AppButton(title: "إيقاف ورجوع", icon: "stop.fill", color: Theme.red,
+                              filled: false, enabled: oneClickRunning && !stopOneClick) {
+                        stopOneClick = true
+                        oneClickStatus = "يوقف بأمان…"
+                        oneClickLog.append("طلبت الإيقاف: أكمل الخطوة الحالية بأمان ثم أرجع للأصلي.")
+                    }
+                }
+                HStack(spacing: 8) {
+                    AppButton(title: "رجوع للإعدادات الأصلية", icon: "arrow.uturn.backward",
+                              color: Theme.cyan, filled: false,
+                              enabled: !oneClickRunning && vm.connected && savedSnapshot != nil) {
+                        Task { await rollbackOneClick() }
+                    }
+                    AppButton(title: "اعتماد الحالي", icon: "checkmark",
+                              color: Theme.purple, filled: false,
+                              enabled: !oneClickRunning && savedSnapshot != nil) {
+                        snapshotText = ""; oneClickStatus = "اعتُمد الحالي"
+                        oneClickLog.append("اعتُمدت الإعدادات الحالية ومُسحت نسخة الرجوع.")
+                    }
+                }
+                Text("قد ينقطع النت لحظات مع كل تغيير IP أو خلية. صفر في أي هدف يعني تجاهله.")
+                    .font(.caption2).foregroundStyle(.gray)
+                if !oneClickLog.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(oneClickLog.enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.caption).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }.padding(10).background(Theme.card2.opacity(0.65))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+            }
+        }
+    }
+
+    private func targetValue(_ text: String) -> Double {
+        Double(text.replacingOccurrences(of: "٫", with: ".")
+            .replacingOccurrences(of: ",", with: ".")) ?? 0
+    }
+    private var targets: (down: Double, up: Double, ping: Double) {
+        (max(0, targetValue(targetDownText)), max(0, targetValue(targetUpText)),
+         max(0, targetValue(targetPingText)))
+    }
+    private func meets(_ m: OneClickMeasurement) -> Bool {
+        let t = targets
+        return (t.down == 0 || m.down >= t.down)
+            && (t.up == 0 || m.up >= t.up)
+            && (t.ping == 0 || m.ping <= t.ping)
+    }
+    private func score(_ m: OneClickMeasurement) -> Double {
+        let t = targets
+        var value = Double(m.signal) / 100 * 0.2
+        if t.down > 0 { value += min(1.2, m.down / t.down) }
+        if t.up > 0 { value += min(1.2, m.up / t.up) }
+        if t.ping > 0 { value += min(1.2, t.ping / max(m.ping, 1)) }
+        return value
+    }
+    private func waitOneClick(_ seconds: Int) async -> Bool {
+        for _ in 0..<seconds {
+            if stopOneClick { return false }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        return !stopOneClick
+    }
+    private func measureOneClick(_ label: String) async -> OneClickMeasurement {
+        oneClickLog.append("\(label): أقيس البنق والسرعة…")
+        let ping = await NetTools.pingAverage(url: "https://www.cloudflare.com", count: 3) ?? 9999
+        let down = await NetTools.downloadSpeed(bytes: 5_000_000)
+        let up = await NetTools.uploadSpeed(bytes: 1_000_000)
+        var signalScore = vm.signal.score
+        if let signal = try? await vm.client.signal() {
+            vm.signal = signal; signalScore = signal.score
+        }
+        let result = OneClickMeasurement(ping: ping, down: down, up: up, signal: signalScore)
+        oneClickLog.append("• \(result.summary)\(meets(result) ? " ✓ وصلت لهدفك" : "")")
+        return result
+    }
+    private func restoreDNS(_ state: DNSState) async throws {
+        let applied = try await vm.client.setDNS(primary: state.manual ? state.primary : "",
+                                                 secondary: state.manual ? state.secondary : "")
+        vm.dnsPrimary = applied.primary; vm.dnsSecondary = applied.secondary
+    }
+    private func restoreCell(_ snapshot: OneClickSnapshot) async throws {
+        if snapshot.cellKnown && snapshot.cellLocked {
+            try await vm.client.lockCell(freq: snapshot.cellFreq, band: snapshot.cellBand,
+                                         cellId: snapshot.cellId, isNR: snapshot.cellIsNR)
+        } else {
+            try await vm.client.unlockCell()
+        }
+    }
+    private func restoreSnapshot(_ snapshot: OneClickSnapshot) async throws {
+        if snapshot.touchedCell { try await restoreCell(snapshot) }
+        if snapshot.touchedBands {
+            let lte = Set(snapshot.lte.map { BandOption(number: $0, isNR: false) })
+            let nr = Set(snapshot.nr.map { BandOption(number: $0, isNR: true) })
+            try await vm.client.setBands(lte: lte, nr: nr, mode: .auto)
+            if let mode = NetworkMode(rawValue: snapshot.mode) {
+                try await vm.client.setNetworkMode(mode)
+            }
+            vm.selectedLTE = lte; vm.selectedNR = nr; vm.persist()
+        }
+        if snapshot.touchedDNS {
+            try await restoreDNS(DNSState(manual: snapshot.dnsManual,
+                                          primary: snapshot.dnsPrimary,
+                                          secondary: snapshot.dnsSecondary))
+        }
+    }
+    private func tuneDNS(current: OneClickMeasurement) async throws -> OneClickMeasurement {
+        oneClickLog.append("أقيس مزودي DNS وأختار الأسرع…")
+        var fastest: (name: String, primary: String, secondary: String, ping: Double)?
+        for preset in NetTools.dnsPresets {
+            if stopOneClick { return current }
+            if let ping = await NetTools.dnsPingAverage(ip: preset.primary, count: 2),
+               fastest == nil || ping < fastest!.ping {
+                fastest = (preset.name, preset.primary, preset.secondary, ping)
+            }
+        }
+        guard let fastest else {
+            oneClickLog.append("• ما رد أي مزود DNS، أبقي الحالي.")
+            return current
+        }
+        let previous = try await vm.client.dnsState()
+        if previous.manual && previous.primary == fastest.primary {
+            oneClickLog.append("• DNS الحالي \(fastest.name) وهو الأسرع (\(String(format: "%.0f", fastest.ping))ms).")
+            return current
+        }
+        oneClickLog.append("أطبق DNS \(fastest.name) (\(String(format: "%.0f", fastest.ping))ms)…")
+        let applied = try await vm.client.setDNS(primary: fastest.primary, secondary: fastest.secondary)
+        vm.dnsPrimary = applied.primary; vm.dnsSecondary = applied.secondary
+        guard await waitOneClick(3) else { return current }
+        let measured = await measureOneClick("بعد DNS")
+        if score(measured) + 0.03 >= score(current) {
+            oneClickLog.append("• ثبتّ DNS \(fastest.name).")
+            return measured
+        }
+        oneClickLog.append("• DNS الجديد ما حسّن، أرجع للسابق.")
+        try await restoreDNS(previous)
+        return current
+    }
+    private func tuneBands(current: OneClickMeasurement,
+                           snapshot: OneClickSnapshot) async throws -> OneClickMeasurement {
+        oneClickLog.append("أجرب تركيبات الترددات…")
+        var best = current
+        var bestCombo: (String, Set<BandOption>, Set<BandOption>)?
+        var lastComboName = ""
+        for combo in combos where combo.0 != "الكل (تلقائي)" {
+            if stopOneClick { break }
+            if !vm.supportedLTE.isEmpty && !combo.1.isSubset(of: Set(vm.supportedLTE)) { continue }
+            if !vm.supportedNR.isEmpty && !combo.2.isSubset(of: Set(vm.supportedNR)) { continue }
+            oneClickLog.append("تجربة ترددات: \(combo.0)…")
+            do {
+                try await vm.client.setBands(lte: combo.1, nr: combo.2, mode: .auto)
+                lastComboName = combo.0
+            } catch {
+                oneClickLog.append("• \(combo.0) فشلت: \(error.localizedDescription)")
+                continue
+            }
+            guard await waitOneClick(6) else { break }
+            let measured = await measureOneClick(combo.0)
+            if score(measured) > score(best) { best = measured; bestCombo = combo }
+            if meets(measured) { break }
+        }
+        if stopOneClick {
+            try? await restoreSnapshot(OneClickSnapshot(
+                lte: snapshot.lte, nr: snapshot.nr, mode: snapshot.mode, touchedBands: true))
+            return current
+        }
+        if let bestCombo, score(best) > score(current) + 0.03 {
+            if lastComboName != bestCombo.0 {
+                try await vm.client.setBands(lte: bestCombo.1, nr: bestCombo.2, mode: .auto)
+                _ = await waitOneClick(4)
+            }
+            vm.selectedLTE = bestCombo.1; vm.selectedNR = bestCombo.2; vm.persist()
+            rememberedBest = bestCombo.0
+            oneClickLog.append("• ثبتّ أفضل ترددات: \(bestCombo.0).")
+            return best
+        }
+        oneClickLog.append("• الترددات ما حسّنت، أرجع للأصلية.")
+        try await restoreSnapshot(OneClickSnapshot(
+            lte: snapshot.lte, nr: snapshot.nr, mode: snapshot.mode, touchedBands: true))
+        return current
+    }
+    private func tuneCell(current: OneClickMeasurement,
+                          snapshot: OneClickSnapshot) async throws -> OneClickMeasurement {
+        oneClickLog.append("أفحص الخلايا المجاورة وأجرب الأقوى…")
+        let cells = (try? await vm.client.neighborCells()) ?? []
+        var seen = Set<String>()
+        let candidates = cells.sorted {
+            (($0.rsrp ?? -140) + ($0.sinr ?? -10) * 2) > (($1.rsrp ?? -140) + ($1.sinr ?? -10) * 2)
+        }.filter { cell in
+            let key = "\(cell.earfcn)-\(cell.pci)-\(cell.type)"
+            return !cell.earfcn.isEmpty && !cell.pci.isEmpty
+                && !cell.band.filter(\.isNumber).isEmpty && seen.insert(key).inserted
+        }.prefix(3)
+        if candidates.isEmpty {
+            oneClickLog.append("• ما ظهرت خلايا صالحة للقفل، أبقي الحالية.")
+            return current
+        }
+        var best = current
+        var bestCell: CellInfo?
+        var lastKey = ""
+        for cell in candidates {
+            if stopOneClick { break }
+            let isNR = cell.type == "5G"
+            oneClickLog.append("تجربة خلية \(cell.band) • PCI \(cell.pci)…")
+            do {
+                try await vm.client.lockCell(freq: cell.earfcn,
+                                             band: cell.band.filter(\.isNumber),
+                                             cellId: cell.pci, isNR: isNR)
+                lastKey = "\(cell.earfcn)-\(cell.pci)-\(cell.type)"
+            } catch {
+                oneClickLog.append("• قفل الخلية فشل: \(error.localizedDescription)")
+                continue
+            }
+            guard await waitOneClick(6) else { break }
+            let measured = await measureOneClick("خلية \(cell.band) PCI \(cell.pci)")
+            if score(measured) > score(best) { best = measured; bestCell = cell }
+            if meets(measured) { break }
+        }
+        if stopOneClick {
+            try? await restoreCell(snapshot)
+            return current
+        }
+        if let bestCell, score(best) > score(current) + 0.03 {
+            let key = "\(bestCell.earfcn)-\(bestCell.pci)-\(bestCell.type)"
+            if lastKey != key {
+                try await vm.client.lockCell(freq: bestCell.earfcn,
+                                             band: bestCell.band.filter(\.isNumber),
+                                             cellId: bestCell.pci, isNR: bestCell.type == "5G")
+                _ = await waitOneClick(4)
+            }
+            vm.saveCellLock(SavedCellLock(freq: bestCell.earfcn,
+                                          band: bestCell.band.filter(\.isNumber),
+                                          cellId: bestCell.pci, isNR: bestCell.type == "5G"))
+            oneClickLog.append("• ثبتّ أفضل خلية: \(bestCell.band) • PCI \(bestCell.pci).")
+            return best
+        }
+        oneClickLog.append("• قفل الخلية ما حسّن، أرجع لوضعها الأصلي.")
+        try await restoreCell(snapshot)
+        return current
+    }
+    @MainActor
+    private func runOneClick() async {
+        let t = targets
+        guard vm.connected, !oneClickRunning, savedSnapshot == nil else { return }
+        guard t.down > 0 || t.up > 0 || t.ping > 0 else {
+            oneClickStatus = "حدد هدفاً"
+            oneClickLog = ["حدد هدف تنزيل أو رفع أو بنق واحداً على الأقل."]
+            return
+        }
+        oneClickRunning = true; stopOneClick = false; oneClickLog = []
+        oneClickStatus = "يعمل"
+        vm.suspendPolling()
+        defer {
+            oneClickRunning = false
+            vm.resumePolling()
+        }
+        var snapshot = OneClickSnapshot(touchedDNS: includeDNS,
+                                       touchedBands: includeBands,
+                                       touchedCell: includeCell)
+        do {
+            let bands = try await vm.client.currentBands()
+            snapshot.lte = bands.lte.map(\.number); snapshot.nr = bands.nr.map(\.number)
+            snapshot.mode = bands.mode
+            if includeDNS {
+                let dns = try await vm.client.dnsState()
+                snapshot.dnsManual = dns.manual
+                snapshot.dnsPrimary = dns.primary; snapshot.dnsSecondary = dns.secondary
+            }
+            if includeCell, let cell = await vm.client.cellLockState() {
+                snapshot.cellKnown = true; snapshot.cellLocked = cell.locked
+                snapshot.cellFreq = cell.freq; snapshot.cellBand = cell.band
+                snapshot.cellId = cell.cellId; snapshot.cellIsNR = cell.isNR
+            }
+            if let data = try? JSONEncoder().encode(snapshot),
+               let text = String(data: data, encoding: .utf8) { snapshotText = text }
+            oneClickLog.append("حفظت إعداداتك الأصلية للرجوع لها أي وقت.")
+            var current = await measureOneClick("القياس الحالي")
+            if meets(current) {
+                snapshotText = ""
+                oneClickStatus = "هدفك محقق"
+                oneClickLog.append("هدفك محقق أصلاً، ما غيّرت شي.")
+                vm.showToast("هدفك محقق أصلاً")
+                return
+            }
+            if includeDNS && !stopOneClick { current = try await tuneDNS(current: current) }
+            if !meets(current) && includeBands && !stopOneClick {
+                current = try await tuneBands(current: current, snapshot: snapshot)
+            }
+            if !meets(current) && includeCell && !stopOneClick {
+                current = try await tuneCell(current: current, snapshot: snapshot)
+            }
+            var bestAttempt = current
+            if !meets(current) && includeIP {
+                for attempt in 1...max(1, maxIPAttempts) {
+                    if stopOneClick { break }
+                    oneClickLog.append("محاولة تغيير IP \(attempt) من \(maxIPAttempts)…")
+                    let result = try await vm.client.changeIP { phase in
+                        Task { @MainActor in vm.statusMessage = phase }
+                    }
+                    vm.info.wanIP = result.new
+                    oneClickLog.append(result.changed
+                        ? "• تغيّر IP المودم إلى \(result.new)."
+                        : "• رجع نفس IP: \(result.new).")
+                    guard await waitOneClick(8) else { break }
+                    current = await measureOneClick("بعد IP \(attempt)")
+                    if score(current) > score(bestAttempt) { bestAttempt = current }
+                    if meets(current) { break }
+                    if includeDNS && attempt < maxIPAttempts && !stopOneClick {
+                        current = try await tuneDNS(current: current)
+                        if score(current) > score(bestAttempt) { bestAttempt = current }
+                        if meets(current) { break }
+                    }
+                }
+            }
+            if stopOneClick {
+                oneClickLog.append("أرجع DNS والترددات والخلية للأصلية…")
+                try await restoreSnapshot(snapshot)
+                snapshotText = ""
+                oneClickStatus = "أُوقف ورجع"
+                oneClickLog.append("تم الإيقاف والرجوع. IP الجديد إن تغيّر يبقى، لأنه ما يرجع بالضبط.")
+                vm.showToast("أُوقف التحسين ورجعنا للأصلي")
+                return
+            }
+            if meets(current) {
+                oneClickStatus = "وصلت لهدفك"
+                oneClickLog.append("وصلت لهدفك وثبتّ الإعدادات. زر الرجوع باقي إن بغيت الأصلية.")
+                vm.showToast("وصلت لهدفك")
+            } else {
+                oneClickStatus = "انتهت المحاولات"
+                oneClickLog.append("انتهت المحاولات بدون الوصول الكامل للهدف. أفضل قياس: \(bestAttempt.summary)")
+                oneClickLog.append("أبقيت أفضل إعدادات وجدتها، وزر الرجوع للأصلية باقي.")
+                vm.showToast("انتهت المحاولات، أبقيت الأفضل")
+            }
+            await vm.refreshSignal()
+        } catch {
+            oneClickLog.append("صار خطأ: \(error.localizedDescription)")
+            do {
+                try await restoreSnapshot(snapshot)
+                snapshotText = ""
+                oneClickStatus = "رجعنا للأصلي"
+                oneClickLog.append("رجعت للإعدادات الأصلية بعد الخطأ.")
+            } catch {
+                oneClickStatus = "الرجوع يحتاج محاولة"
+                oneClickLog.append("ما اكتمل الرجوع التلقائي: \(error.localizedDescription) — نسخة الأصلية محفوظة، جرّب زر الرجوع.")
+            }
+            vm.showToast(oneClickStatus)
+        }
+    }
+    @MainActor
+    private func rollbackOneClick() async {
+        guard let snapshot = savedSnapshot, vm.connected, !oneClickRunning else { return }
+        oneClickRunning = true; stopOneClick = false; oneClickStatus = "يرجع"
+        vm.suspendPolling()
+        defer {
+            oneClickRunning = false
+            vm.resumePolling()
+        }
+        do {
+            try await restoreSnapshot(snapshot)
+            snapshotText = ""
+            oneClickStatus = "رجعنا للأصلي"
+            oneClickLog.append("رجعت DNS والترددات والخلية للإعدادات الأصلية.")
+            vm.showToast("رجعنا للإعدادات الأصلية")
+            await vm.refreshSignal()
+        } catch {
+            oneClickStatus = "فشل الرجوع"
+            oneClickLog.append("فشل الرجوع: \(error.localizedDescription) — النسخة باقية للمحاولة مرة ثانية.")
+            vm.showToast(oneClickStatus)
         }
     }
     private func optimize() async {
@@ -714,7 +1157,7 @@ struct GuidesView: View {
         ("تنشيط الدمج", "إذا خمل الاتصال اضغط تنشيط الدمج في الرئيسية."),
         ("توجيه الأنتنينا", "حرّك الأنتنينا ببطء وراقب الرسم اللحظي وأفضل قوة إشارة."),
         ("الرسائل SMS", "اقرأ وارد الشريحة وأرسل منها واحذف بزر سلة المهملات."),
-        ("التحسين الذكي", "يجرب سيناريوهات ترددات ويقيس فعلياً ويبقي الأفضل مع تراجع."),
+        ("التحسين الذكي", "ضغطة وحدة: حدد سرعة التنزيل والرفع وأعلى بنق وعدد محاولات IP، وسيجرب DNS والترددات والخلية وتغيير IP حتى يصل لهدفك أو تنتهي المحاولات. الإيقاف يرجع للإعدادات الأصلية، وزر الرجوع يبقى متاحاً بعد الانتهاء."),
         ("حظر المواقع والتحكم الأسري", "تُطبق على المودم نفسه من قسم التحكم المتقدم."),
         ("إعادة التشغيل", "الخدمات ثم إعادة تشغيل. ينقطع الاتصال دقيقة تقريباً.")
     ]
@@ -978,7 +1421,7 @@ struct SettingsView: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("حول التطبيق").bold().foregroundStyle(.white)
-                    Text("مدير الراوتر - الإصدار 3.3").font(.caption).foregroundStyle(.gray)
+                    Text("مدير الراوتر - الإصدار 3.4").font(.caption).foregroundStyle(.gray)
                     Text("كل الميزات مفتوحة بدون اشتراك").font(.caption).foregroundStyle(Theme.green)
                 }
                 Image(systemName: "info.circle.fill").font(.system(size: 20)).foregroundStyle(.gray)
