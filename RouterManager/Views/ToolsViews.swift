@@ -184,7 +184,7 @@ struct AntennaView: View {
     @EnvironmentObject var vm: RouterViewModel
     @Environment(\.dismiss) var dismiss
     @State private var hideSecondary = false
-    @State private var duration = 30
+    @State private var duration = 60
     @State private var soundOn = true
     @State private var lastBest: Double?
     var body: some View {
@@ -194,37 +194,50 @@ struct AntennaView: View {
                       onClose: { dismiss() }) {
                 HStack(spacing: 6) {
                     antennaChip(hideSecondary ? "إظهار الثانوي" : "إخفاء الثانوي",
-                                selected: hideSecondary) { hideSecondary.toggle() }
-                    antennaChip("آخر \(duration) ثانية", selected: false) {
+                                icon: "square.stack.3d.up", selected: hideSecondary) { hideSecondary.toggle() }
+                    antennaChip("\(duration) ث", icon: "timer", selected: false) {
                         duration = duration == 10 ? 30 : (duration == 30 ? 60 : 10)
                     }
-                    antennaChip(soundOn ? "الصوت: يعمل" : "الصوت: صامت",
-                                selected: soundOn) { soundOn.toggle() }
                     NavigationLink { SettingsView(showBack: true) } label: {
-                        antennaChipLabel("طريقة عرض الترددات", selected: false)
+                        antennaChipLabel("طريقة عرض الترددات", icon: "square.grid.2x2.fill", selected: true)
                     }.buttonStyle(.plain)
                 }
-                antennaCard(title: "PRIMARY 5G", band: vm.signal.nrBand,
+                antennaCard(type: "5G", band: vm.signal.nrBand, cell: vm.signal.nrPci,
+                            channel: vm.signal.nrEarfcn, bw: vm.signal.nrBw,
                             rsrp: vm.signal.nrRsrp, sinr: vm.signal.nrSinr,
-                            rssi: vm.signal.nrRssi ?? vm.signal.rssi, rsrq: vm.signal.nrRsrq)
-                antennaCard(title: "PRIMARY 4G", band: vm.signal.band,
+                            rssi: vm.signal.nrRssi ?? vm.signal.rssi, rsrq: vm.signal.nrRsrq,
+                            isNR: true)
+                antennaCard(type: "4G", band: vm.signal.band, cell: vm.signal.pci,
+                            channel: vm.signal.earfcn, bw: vm.signal.lteBw,
                             rsrp: vm.signal.rsrp, sinr: vm.signal.sinr,
-                            rssi: vm.signal.rssi, rsrq: vm.signal.rsrq)
+                            rssi: vm.signal.rssi, rsrq: vm.signal.rsrq,
+                            isNR: false)
                 if !hideSecondary {
-                    antennaCard(title: "SECONDARY", band: vm.cells.first?.band ?? "",
-                                rsrp: vm.cells.first?.rsrp, sinr: vm.cells.first?.sinr,
-                                rssi: vm.cells.first?.rssi, rsrq: vm.cells.first?.rsrq)
-                    if vm.cells.isEmpty {
-                        Text("بانتظار البيانات...").foregroundStyle(.gray)
+                    if !vm.signal.nrSecBand.isEmpty {
+                        antennaCard(type: "5G", band: vm.signal.nrSecBand, cell: vm.signal.nrSecPci,
+                                    channel: vm.signal.nrSecEarfcn, bw: vm.signal.nrSecBw,
+                                    rsrp: nil, sinr: nil, rssi: nil, rsrq: nil,
+                                    isNR: true, secondary: true)
+                    }
+                    if !vm.signal.secBand.isEmpty {
+                        antennaCard(type: "4G", band: vm.signal.secBand, cell: vm.signal.secPci,
+                                    channel: vm.signal.secEarfcn, bw: vm.signal.secBw,
+                                    rsrp: nil, sinr: nil, rssi: nil, rsrq: nil,
+                                    isNR: false, secondary: true)
                     }
                 }
-                footerStrip
+                Button(soundOn ? "الصوت: يعمل" : "الصوت: صامت") { soundOn.toggle() }
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(soundOn ? .black : Theme.cyan)
+                    .frame(maxWidth: .infinity).frame(height: 32)
+                    .background(soundOn ? Theme.cyan : Theme.cyan.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                    .buttonStyle(.plain)
             }
             .task {
                 while !Task.isCancelled {
                     if vm.connected {
                         await vm.refreshSignal()
-                        // تنبيه صوتي عند تحسّن واضح أثناء التوجيه
                         if let current = vm.signal.nrRsrp ?? vm.signal.rsrp {
                             if soundOn, let last = lastBest, current >= last + 3 {
                                 AudioServicesPlaySystemSound(1057)
@@ -237,78 +250,129 @@ struct AntennaView: View {
             }
         }
     }
-    private func antennaChip(_ title: String, selected: Bool,
+    private func antennaChip(_ title: String, icon: String, selected: Bool,
                              action: @escaping () -> Void) -> some View {
-        Button(action: action) { antennaChipLabel(title, selected: selected) }
+        Button(action: action) { antennaChipLabel(title, icon: icon, selected: selected) }
             .buttonStyle(.plain)
     }
-    private func antennaChipLabel(_ title: String, selected: Bool) -> some View {
-        Text(title).font(.system(size: 11, weight: .bold))
-            .lineLimit(1).minimumScaleFactor(0.75)
-            .foregroundStyle(selected ? .black : Theme.cyan)
-            .frame(maxWidth: .infinity).frame(height: 36)
-            .padding(.horizontal, 4)
-            .background(selected ? Theme.cyan : Theme.cyan.opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 11))
-            .overlay(RoundedRectangle(cornerRadius: 11)
-                .stroke(Theme.cyan.opacity(selected ? 1 : 0.45)))
-    }
-    private func antennaCard(title: String, band: String, rsrp: Double?, sinr: Double?,
-                             rssi: Double?, rsrq: Double?) -> some View {
-        Card {
-            VStack(spacing: 12) {
-                HStack {
-                    Text(title).font(.caption.bold()).foregroundStyle(Theme.purple)
-                    Spacer()
-                    Text(band.isEmpty ? "—" : band).bold().foregroundStyle(.white)
-                }
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    metric("قوة الإشارة Rsrp", rsrp, "rsrp")
-                    metric("التشويش Sinr", sinr, "sinr")
-                    metric("الاستقبال Rssi", rssi, "rssi")
-                    metric("الجودة Rsrq", rsrq, "rsrq")
-                }
-            }
+    private func antennaChipLabel(_ title: String, icon: String, selected: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 11, weight: .bold))
+            Text(title).font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
         }
+        .foregroundStyle(selected ? Theme.green : .white)
+        .frame(maxWidth: .infinity).frame(height: 36).padding(.horizontal, 4)
+        .background(selected ? Theme.green.opacity(0.16) : Theme.card2)
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11)
+            .stroke(selected ? Theme.green.opacity(0.7) : Color.white.opacity(0.16)))
     }
-    private func metric(_ label: String, _ v: Double?, _ field: String) -> some View {
-        let window = vm.samples(lastSeconds: duration).compactMap { sample -> Double? in
-            switch field {
-            case "rsrp": return sample.signal.nrRsrp ?? sample.signal.rsrp
-            case "sinr": return sample.signal.nrSinr ?? sample.signal.sinr
-            case "rsrq": return sample.signal.nrRsrq ?? sample.signal.rsrq
-            default: return sample.signal.nrRssi ?? sample.signal.rssi
-            }
-        }
-        return VStack(spacing: 5) {
-            Text(label).font(.caption).foregroundStyle(.gray)
-            Text(fmt(v)).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.metricColor(field, v))
-            Sparkline(values: window, color: Theme.metricColor(field, v))
-                .frame(height: 34)
-        }.frame(maxWidth: .infinity).padding(9)
-            .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.metricColor(field, v).opacity(0.6)))
+    private func headChip(_ label: String, _ value: String, _ color: Color) -> some View {
+        VStack(spacing: 1) {
+            Text(label).font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
+            Text(value.isEmpty ? "—" : value).font(.system(size: 14, weight: .bold))
+                .foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.65)
+        }.frame(maxWidth: .infinity).frame(height: 42)
+            .background(Theme.card2.opacity(0.7)).clipShape(RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).stroke(color.opacity(0.45)))
     }
-    private var footerStrip: some View {
-        let window = vm.samples(lastSeconds: duration).compactMap { $0.signal.nrRsrp ?? $0.signal.rsrp }
+    private func antennaCard(type: String, band: String, cell: String, channel: String,
+                             bw: String, rsrp: Double?, sinr: Double?,
+                             rssi: Double?, rsrq: Double?,
+                             isNR: Bool, secondary: Bool = false) -> some View {
+        let tint = isNR ? Theme.purple : Theme.green
+        let window = vm.samples(lastSeconds: duration)
+            .compactMap { isNR ? $0.signal.nrRsrp : $0.signal.rsrp }
         let best = window.max()
         let trend = (window.last ?? 0) - (window.first ?? 0)
-        return Card {
-            HStack(spacing: 8) {
-                VStack { Text("قوة الإشارة").font(.caption2).foregroundStyle(.gray)
-                    Text(fmt(vm.signal.nrRsrp ?? vm.signal.rsrp)).bold().foregroundStyle(.white) }
-                Spacer()
-                VStack { Text("الاتجاه").font(.caption2).foregroundStyle(.gray)
-                    Text(trend >= 0 ? "يتحسن ↑" : "يضعف ↓").bold()
-                        .foregroundStyle(trend >= 0 ? Theme.green : Theme.red) }
-                Spacer()
-                VStack { Text("أفضل قوة إشارة").font(.caption2).foregroundStyle(.gray)
-                    Text(fmt(best)).bold().foregroundStyle(Theme.green) }
-                Spacer()
-                VStack { Text("التغير").font(.caption2).foregroundStyle(.gray)
-                    Text(String(format: "%+.0f", trend)).bold().foregroundStyle(.white) }
+        return VStack(spacing: 7) {
+            HStack(spacing: 5) {
+                headChip("النوع", type, tint)
+                headChip("التردد", band, tint)
+                headChip("الخلية", cell, .white)
+                headChip("القناة", channel, .white)
+                headChip("عرض الموجة", bw.isEmpty ? "" : "\(bw)MHz", Theme.accent)
+            }
+            Divider().overlay(Color.white.opacity(0.14))
+            HStack {
+                Text(secondary ? "SECONDARY" : "PRIMARY")
+                    .font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.green)
+                    .padding(.horizontal, 8).frame(height: 18)
+                    .overlay(Capsule().stroke(Theme.green.opacity(0.7)))
+                Spacer(minLength: 0)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)],
+                      spacing: 7) {
+                metric("قوة الإشارة", rsrp, "rsrp", "dBm", isNR)
+                metric("التشويش", sinr, "sinr", "dB", isNR)
+                metric("الاستقبال", rssi, "rssi", "dBm", isNR)
+                metric("الجودة", rsrq, "rsrq", "dB", isNR)
+            }
+            if !secondary {
+                HStack(spacing: 6) {
+                    footerCell("قوة الإشارة", quality(rsrp), Theme.orange)
+                    footerCell("الاتجاه", "\(trend >= 0 ? "يتحسن" : "تضعف") \(String(format: "%+.0f", trend)) dB",
+                               trend >= 0 ? Theme.green : Theme.orange)
+                    footerCell("أفضل قوة الإشارة", best.map { "\(fmt($0)) dBm" } ?? "—", Theme.orange)
+                    footerCell("التغير", "\(String(format: "%.0f", trend)) dB", .white)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(Theme.card2.opacity(0.7))
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.10)))
             }
         }
+        .padding(8)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(tint.opacity(0.55), lineWidth: 1.2))
+    }
+    private func quality(_ v: Double?) -> String {
+        guard let v else { return "—" }
+        return v > -85 ? "ممتازة" : (v > -95 ? "جيدة" : (v > -105 ? "ضعيفة" : "سيئة"))
+    }
+    private func footerCell(_ label: String, _ value: String, _ color: Color) -> some View {
+        VStack(spacing: 1) {
+            Text(label).font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1).minimumScaleFactor(0.7)
+            Text(value).font(.system(size: 11, weight: .bold)).foregroundStyle(color)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }.frame(maxWidth: .infinity)
+    }
+    private func metric(_ label: String, _ v: Double?, _ field: String,
+                        _ unit: String, _ isNR: Bool) -> some View {
+        let window = vm.samples(lastSeconds: duration).compactMap { sample -> Double? in
+            switch (field, isNR) {
+            case ("rsrp", true): return sample.signal.nrRsrp
+            case ("rsrp", false): return sample.signal.rsrp
+            case ("sinr", true): return sample.signal.nrSinr
+            case ("sinr", false): return sample.signal.sinr
+            case ("rsrq", true): return sample.signal.nrRsrq
+            case ("rsrq", false): return sample.signal.rsrq
+            case (_, true): return sample.signal.nrRssi ?? sample.signal.rssi
+            default: return sample.signal.rssi
+            }
+        }
+        let color = Theme.metricColor(field, v)
+        return VStack(spacing: 2) {
+            HStack(alignment: .top) {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(fmt(v)).font(.system(size: 30, weight: .bold)).foregroundStyle(color)
+                    Text(unit).font(.system(size: 9)).foregroundStyle(.gray)
+                }
+                Spacer(minLength: 0)
+                Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+            }
+            Sparkline(values: window, color: color).frame(height: 44)
+            HStack {
+                Text("الآن").font(.system(size: 9)).foregroundStyle(.gray)
+                Spacer()
+                Text("-\(duration)s").font(.system(size: 9)).foregroundStyle(.gray)
+            }
+        }
+        .padding(9)
+        .background(Theme.card2.opacity(0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(color.opacity(0.75), lineWidth: 1.3))
     }
 }
 

@@ -7,13 +7,27 @@ struct ServicesView: View {
     @State private var confirmIP = false
     @State private var showIMEI = false
     @State private var processing = false
+    @State private var gameTurboOn = false
+    @State private var upnpOn = false
+    @State private var portsOn = false
+    @State private var togglesLoaded = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 10) {
                     Color.clear.frame(height: 0)
-                        .task { if vm.connected { await vm.refreshInfo() } }
+                        .task {
+                            if vm.connected {
+                                await vm.refreshInfo()
+                                if !togglesLoaded {
+                                    togglesLoaded = true
+                                    if let v = await vm.client.gameTurboStatus() { gameTurboOn = v }
+                                    if let v = try? await vm.client.upnpStatus() { upnpOn = v }
+                                    portsOn = vm.portRules.contains { $0.enabled }
+                                }
+                            }
+                        }
                     if !vm.statusMessage.isEmpty {
                         Text(vm.statusMessage).font(.caption).foregroundStyle(.gray)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,9 +90,13 @@ struct ServicesView: View {
                         navTile("person.badge.shield.checkmark.fill", "التحكم الأسري", "", Theme.orange) { ParentalView() }
                         } }
                     section("تحسين الألعاب", "GAMETURBO", icon: "gamecontroller.fill") { grid {
-                        navTile("gamecontroller.fill", "GameTurbo", "", Theme.purple) { GameTurboView() }
-                        navTile("arrow.left.arrow.right", "UPnP / DMZ", "", Theme.accent) { UPnPView() }
-                        navTile("arrow.triangle.branch", "تحويل المنافذ", "", Theme.green) { PortsView() }
+                        // مباشرة سريع بدون صفحة مثل الأصلي: لمسة تشغّل/توقف وإشعار 5 ثواني
+                        tileButton("gamecontroller.fill", "وضع تسريع الألعاب",
+                                   gameTurboOn ? "يعمل" : "متوقف", Theme.purple) { toggleGameTurbo() }
+                        tileButton("arrow.left.arrow.right", "UPnP",
+                                   upnpOn ? "يعمل" : "متوقف", Theme.accent) { toggleUPnP() }
+                        tileButton("arrow.triangle.branch", "تفعيل منافذ مخصصة",
+                                   portsOn ? "تعمل" : "متوقفة", Theme.green) { togglePorts() }
                         } }
                     section("إجراءات الجهاز", "DEVICE ACTIONS", icon: "power") { grid {
                         tileButton("arrow.clockwise", "إعادة تشغيل", "", Theme.orange) {
@@ -127,10 +145,12 @@ struct ServicesView: View {
                                               Task { @MainActor in vm.statusMessage = phase }
                                           }
                                           vm.info.wanIP = r.new
-                                          if r.changed {
-                                              return "تغيّر IP المودم: \(r.old.isEmpty ? "—" : r.old) ← \(r.new) (\(r.method))"
-                                          }
-                                          return "أُعيد الاتصال \(r.attempts) مرة لكن المشغّل أعطى نفس IP: \(r.new)"
+                                          let pub = r.publicNew.isEmpty ? "" :
+                                              "\nIP العام الحقيقي: \(r.publicOld.isEmpty ? "—" : r.publicOld) ← \(r.publicNew)"
+                                          let text = r.changed
+                                              ? "تغيّر IP المودم: \(r.old.isEmpty ? "—" : r.old) ← \(r.new) (\(r.method))\(pub)"
+                                              : "أُعيد الاتصال \(r.attempts) مرة لكن المشغّل أعطى نفس IP: \(r.new)\(pub)"
+                                          return text
                                       }
                                       processing = false
                                   }
@@ -151,6 +171,42 @@ struct ServicesView: View {
         }
     }
 
+    private func toggleGameTurbo() {
+        let target = !gameTurboOn
+        Task {
+            await vm.run(target ? "جارٍ تشغيل HiGame…" : "جارٍ إيقاف HiGame…") {
+                try await vm.client.setGameTurbo(target)
+                gameTurboOn = target
+                return target ? "تم تفعيل HiGame بنجاح." : "تم إيقاف HiGame بنجاح."
+            }
+        }
+    }
+    private func toggleUPnP() {
+        let target = !upnpOn
+        Task {
+            await vm.run(target ? "جارٍ تشغيل UPnP…" : "جارٍ إيقاف UPnP…") {
+                try await vm.client.setUPnP(target)
+                upnpOn = target
+                return target ? "تم التشغيل بنجاح." : "تم الإيقاف بنجاح."
+            }
+        }
+    }
+    private func togglePorts() {
+        guard !vm.portRules.isEmpty else {
+            vm.showToast("لا قواعد منافذ محفوظة بعد.")
+            return
+        }
+        let target = !portsOn
+        Task {
+            await vm.run(target ? "جارٍ تفعيل المنافذ…" : "جارٍ إيقاف المنافذ…") {
+                var rules = vm.portRules
+                for i in rules.indices { rules[i].enabled = target }
+                try await vm.client.setPortRules(rules)
+                vm.portRules = rules; vm.persist(); portsOn = target
+                return target ? "تم التشغيل بنجاح." : "تم الإيقاف بنجاح."
+            }
+        }
+    }
     private func section<Content: View>(_ ar: String, _ en: String, icon: String = "globe",
                                         @ViewBuilder content: () -> Content) -> some View {
         Card {

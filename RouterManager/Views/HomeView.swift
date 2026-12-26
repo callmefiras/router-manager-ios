@@ -6,6 +6,8 @@ struct HomeView: View {
     @State private var showAddDevice = false
     @State private var showAntenna = false
     @State private var showInfo = false
+    @State private var showBands = false
+    @State private var revealed: Set<String> = []
     @State private var processing = false
 
     var body: some View {
@@ -13,6 +15,7 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 6) {
                     topCard
+                    if showBands { BandsPanelView() }
                     if showInfo { deviceInfoPanel }
                     activeBands
                     if vm.connected { verificationCards; carrierCard; supportedCard }
@@ -114,8 +117,11 @@ struct HomeView: View {
                     }
                 }.buttonStyle(.plain)
                 HStack(spacing: 8) {
-                    NavigationLink { BandsView() } label: {
-                        quickButton(icon: "slider.horizontal.3", title: "إدارة الترددات", top: "", color: .gray)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { showBands.toggle() }
+                    } label: {
+                        quickButton(icon: "slider.horizontal.3", title: "إدارة الترددات", top: "",
+                                    color: Theme.cyan, highlighted: showBands)
                     }
                     NavigationLink { NetworkModeView() } label: {
                         quickButton(icon: nil, title: "وضع الشبكة", top: "5G ⇄ 4G", color: .gray)
@@ -190,33 +196,44 @@ struct HomeView: View {
     }
 
 
-    private func infoCell(_ label: String, _ value: String, _ icon: String) -> some View {
+    private func infoCell(_ label: String, _ value: String, _ icon: String,
+                          maskedValue: String? = nil) -> some View {
+        let shown = maskedValue != nil && !value.isEmpty && !revealed.contains(label)
+            ? String(repeating: "*", count: 15) : value
+        return Button {
+            if maskedValue != nil {
+                if revealed.contains(label) { revealed.remove(label) }
+                else { revealed.insert(label) }
+            }
+        } label: {
         HStack(spacing: 8) {
             Image(systemName: icon).font(.system(size: 14)).foregroundStyle(Theme.cyan)
             VStack(alignment: .leading, spacing: 1) {
                 Text(label).font(.system(size: 9)).foregroundStyle(.gray)
-                Text(value.isEmpty ? "—" : value).font(.system(size: 12, weight: .semibold))
+                Text(shown.isEmpty ? "—" : shown).font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
             }
             Spacer(minLength: 0)
         }.padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 48)
             .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.09)))
+        }.buttonStyle(.plain)
     }
     private var deviceInfoPanel: some View {
         Card {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     infoCell("DEVICE", vm.info.deviceName.isEmpty ? (vm.selected?.model ?? "") : vm.info.deviceName, "wifi.router.fill")
-                    infoCell("IMEI", vm.info.imei.isEmpty ? "" : "***************", "barcode")
+                    infoCell("IMEI", vm.info.imei, "barcode", maskedValue: vm.info.imei)
                 }
                 infoCell("SOFTWARE", vm.info.softwareVersion, "cpu.fill")
                 HStack(spacing: 8) {
                     let op = vm.info.operatorName + (vm.info.plmn.isEmpty ? "" : " (\(vm.info.plmn))")
                     infoCell("SIM / OPERATOR", op, "simcard.fill")
-                    infoCell("WAN IP", vm.info.wanIP.isEmpty ? "" : "***************", "globe")
+                    infoCell("WAN IP", vm.info.wanIP, "globe", maskedValue: vm.info.wanIP)
                 }
-                infoCell("DNS", (vm.dnsPrimary.isEmpty && vm.dnsSecondary.isEmpty) ? "" : "****************************", "globe")
+                infoCell("DNS", [vm.dnsPrimary, vm.dnsSecondary].filter { !$0.isEmpty }.joined(separator: " / "),
+                         "globe", maskedValue: vm.dnsPrimary)
                 HStack(spacing: 8) {
                     infoCell("تنزيل", formatRate(vm.traffic.downloadRate), "arrow.down.circle.fill")
                     infoCell("رفع", formatRate(vm.traffic.uploadRate), "arrow.up.circle.fill")
@@ -488,5 +505,203 @@ struct DeviceDialogView: View {
         }
         onClose()
         Task { await vm.connect() }
+    }
+}
+
+/// إدارة الترددات تنفتح داخل الرئيسية مثل الأصلي: ترددات الشركة فوق،
+/// وكل ترددات الجهاز شبكة تحتها، مع تحديد الكل والمثبت مسبقاً والافتراضي والتطبيق
+struct BandsPanelView: View {
+    @EnvironmentObject var vm: RouterViewModel
+    @State private var tabNR = false
+    @State private var showPresets = false
+    private var carrier: CarrierBands.Carrier? {
+        CarrierBands.carrier(operatorName: vm.info.operatorName, plmn: vm.info.plmn, imsi: vm.info.imsi)
+    }
+    private var deviceLTE: [BandOption] { Bands.lte }
+    private var deviceNR: [BandOption] { Bands.nr }
+    private var shown: [BandOption] { tabNR ? deviceNR : deviceLTE }
+    var body: some View {
+        VStack(spacing: 8) {
+            carrierCard
+            HStack(spacing: 6) {
+                tabButton("ترددات 4G", active: !tabNR, color: Theme.green) { tabNR = false }
+                tabButton("ترددات 5G", active: tabNR, color: Theme.purple) { tabNR = true }
+                Button {
+                    if tabNR { vm.selectedNR = Set(deviceNR) } else { vm.selectedLTE = Set(deviceLTE) }
+                    vm.persist()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square").font(.system(size: 13))
+                        Text("تحديد الكل").font(.system(size: 12, weight: .bold))
+                    }.foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 40)
+                        .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.35)))
+                }.buttonStyle(.plain)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
+                      spacing: 6) {
+                ForEach(shown) { band in bandChip(band) }
+            }
+            .padding(10)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .stroke((tabNR ? Theme.purple : Theme.green).opacity(0.7), lineWidth: 1.2))
+            HStack(spacing: 14) {
+                legend(Theme.green, "التردد الأساسي")
+                legend(Theme.orange, "التردد الثانوي")
+                legend(.gray, "غير محدد")
+            }.frame(maxWidth: .infinity)
+            if showPresets { presetsRow }
+            HStack(spacing: 6) {
+                actionButton("عرض المثبت مسبقاً", "list.bullet", Theme.cyan) { showPresets.toggle() }
+                actionButton("الوضع الافتراضي", "arrow.counterclockwise", Theme.green) {
+                    vm.selectedLTE = []; vm.selectedNR = []; vm.persist()
+                    Task { await vm.run("جارٍ الرجوع للافتراضي…") {
+                        try await vm.client.setBands(lte: [], nr: [], mode: .auto)
+                        return "رجعت الترددات للوضع الافتراضي (الكل)"
+                    } }
+                }
+                actionButton("تطبيق", "checkmark", Theme.cyan) {
+                    Task { await vm.run("جارٍ تطبيق الترددات…") {
+                        try await vm.client.setBands(lte: vm.selectedLTE, nr: vm.selectedNR, mode: .auto)
+                        return "طُبّقت الترددات المختارة على المودم"
+                    } }
+                }
+            }
+        }
+        .padding(7)
+        .background(Theme.card.opacity(0.6))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.cyan.opacity(0.55)))
+        .task {
+            if vm.connected, vm.info.operatorName.isEmpty { await vm.refreshInfo() }
+            if vm.connected, let current = try? await vm.client.currentBands() {
+                if current.lte.count < Bands.lte.count { vm.selectedLTE = current.lte }
+                if current.nr.count < Bands.nr.count { vm.selectedNR = current.nr }
+                vm.persist()
+            }
+        }
+    }
+    private var carrierCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 22)).foregroundStyle(Theme.green)
+                Text(carrier?.name ?? (vm.info.operatorName.isEmpty ? "الشركة" : vm.info.operatorName))
+                    .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                Text("المملكة العربية السعودية").font(.system(size: 12)).foregroundStyle(.gray)
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("الترددات المدعومة").font(.system(size: 11)).foregroundStyle(.gray)
+                if let carrier {
+                    let nrLabels = vm.supportedNR.isEmpty
+                        ? carrier.nr.map(\.1) : vm.supportedNR.map(\.label)
+                    Text("5G: " + nrLabels.joined(separator: ", "))
+                        .font(.system(size: 12)).foregroundStyle(.white)
+                    Text("4G: " + carrier.lte.map(\.1).joined(separator: ", "))
+                        .font(.system(size: 12)).foregroundStyle(.white)
+                } else {
+                    Text("اتصل بالمودم لقراءة شركة الشريحة وتردداتها")
+                        .font(.system(size: 12)).foregroundStyle(.gray)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(9)
+            .background(Color.black.opacity(0.35))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.green.opacity(0.35)))
+        }
+        .padding(9)
+        .background(Theme.green.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.green.opacity(0.45)))
+    }
+    private func tabButton(_ title: String, active: Bool, color: Color,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "square.grid.2x2.fill").font(.system(size: 11))
+                Text(title).font(.system(size: 12, weight: .bold))
+            }.foregroundStyle(active ? color : .gray)
+                .frame(maxWidth: .infinity).frame(height: 40)
+                .background(active ? color.opacity(0.10) : Theme.card2)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12)
+                    .stroke(active ? color : Color.white.opacity(0.14), lineWidth: active ? 1.5 : 1))
+        }.buttonStyle(.plain)
+    }
+    private func isPrimary(_ band: BandOption) -> Bool {
+        band.label == (tabNR ? vm.signal.nrBand : vm.signal.band)
+    }
+    private func isSecondary(_ band: BandOption) -> Bool {
+        band.label == (tabNR ? vm.signal.nrSecBand : vm.signal.secBand)
+    }
+    private func bandChip(_ band: BandOption) -> some View {
+        let selected = (tabNR ? vm.selectedNR : vm.selectedLTE).contains(band)
+        let color = isPrimary(band) ? Theme.green
+            : (isSecondary(band) ? Theme.orange
+               : (selected ? (tabNR ? Theme.purple : Theme.green) : .gray))
+        return Button {
+            if tabNR {
+                if selected { vm.selectedNR.remove(band) } else { vm.selectedNR.insert(band) }
+            } else {
+                if selected { vm.selectedLTE.remove(band) } else { vm.selectedLTE.insert(band) }
+            }
+            vm.persist()
+        } label: {
+            VStack(spacing: 2) {
+                Text(band.label).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(selected || isPrimary(band) || isSecondary(band) ? .white : .gray)
+                if isPrimary(band) || isSecondary(band) {
+                    Circle().fill(color).frame(width: 5, height: 5)
+                } else { Color.clear.frame(height: 5) }
+            }
+            .frame(maxWidth: .infinity).frame(height: 46)
+            .background(selected ? color.opacity(0.14) : Theme.card2.opacity(0.7))
+            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11)
+                .stroke(selected || isPrimary(band) || isSecondary(band)
+                        ? color : Color.white.opacity(0.16),
+                        lineWidth: selected ? 1.5 : 1))
+        }.buttonStyle(.plain)
+    }
+    private func legend(_ color: Color, _ title: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(title).font(.system(size: 11)).foregroundStyle(.white)
+        }
+    }
+    private var presetsRow: some View {
+        HStack(spacing: 6) {
+            preset("N77+N78", lte: [], nr: [77, 78])
+            preset("B1+B3+N77", lte: [1, 3], nr: [77])
+            preset("الكل", lte: [], nr: [])
+        }
+    }
+    private func preset(_ title: String, lte: [Int], nr: [Int]) -> some View {
+        Button(title) {
+            vm.selectedLTE = Set(lte.map { BandOption(number: $0, isNR: false) })
+            vm.selectedNR = Set(nr.map { BandOption(number: $0, isNR: true) })
+            vm.persist(); vm.showToast("اخترت المثبت \(title)، اضغط تطبيق")
+        }.font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.cyan)
+            .frame(maxWidth: .infinity).frame(height: 34)
+            .background(Theme.cyan.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.cyan.opacity(0.5)))
+            .buttonStyle(.plain)
+    }
+    private func actionButton(_ title: String, _ icon: String, _ color: Color,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11, weight: .bold))
+                Text(title).font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.75)
+            }.foregroundStyle(color)
+                .frame(maxWidth: .infinity).frame(height: 40)
+                .background(color.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.55)))
+        }.buttonStyle(.plain).disabled(!vm.connected || vm.busy)
     }
 }
