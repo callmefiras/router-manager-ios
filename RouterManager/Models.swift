@@ -195,6 +195,7 @@ struct ParentalRule: Codable, Identifiable, Equatable {
 struct IPChangeResult: Equatable {
     var old: String; var new: String; var changed: Bool
     var attempts: Int; var method: String
+    var publicOld: String = ""; var publicNew: String = ""
 }
 struct SavedCellLock: Codable, Identifiable, Equatable {
     var id = UUID(); var freq: String; var band: String; var cellId: String; var isNR: Bool

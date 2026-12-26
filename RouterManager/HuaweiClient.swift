@@ -17,6 +17,8 @@ actor HuaweiClient {
     private var loginWaiters: [CheckedContinuation<Void, Never>] = []
     private var lastConnectError: RouterError?
     private var reloginTimes: [Date] = []
+    private var reloginInProgress = false
+    private var reloginWaiters: [CheckedContinuation<Void, Never>] = []
     private var requestBusy = false
     private var requestWaiters: [CheckedContinuation<Void, Never>] = []
     private func acquireRequest() async {
@@ -67,7 +69,7 @@ actor HuaweiClient {
                 // كتوكن واحد كان سبب 125003 في الطلب التالي.
                 if method == "POST", !text.contains("<error>"),
                    let header = http.value(forHTTPHeaderField: "__RequestVerificationToken") {
-                    tokens.insert(contentsOf: header.split(separator: "#").map(String.init).filter { !$0.isEmpty }, at: 0)
+                    tokens.append(contentsOf: header.split(separator: "#").map(String.init).filter { !$0.isEmpty })
                 }
                 // الكوكي يُلتقط عند الدخول فقط كما في الأندرويد؛ استبداله من
                 // أي رد لاحق كان يمسح جلسة المدير ويقطع الاتصال.
@@ -138,7 +140,7 @@ actor HuaweiClient {
         }
         do {
             try await performConnect(host: host, username: username, password: password)
-            lastConnectError = nil
+            lastConnectError = nil; reloginTimes = []
         } catch let e as RouterError {
             isLoggedIn = false; lastConnectError = e; throw e
         } catch {
@@ -165,6 +167,19 @@ actor HuaweiClient {
     /// إعادة دخول صامتة عند 125003 بحد أقصى 3 مرات في دقيقتين مع تراجع:
     /// تكرار الدخول نفسه كان يرسل إشارات تقطع الجلسة وتقرّب قفل المحاولات.
     private func reloginSilently() async throws {
+        // دخول واحد فقط: طلبات متوازية بعد انقطاع WAN كانت كلها تعيد الدخول
+        // فتحرق سقف المحاولات وتتصادم الجلسات فيُطرد المستخدم بـ125003.
+        if reloginInProgress {
+            await withCheckedContinuation { reloginWaiters.append($0) }
+            if isLoggedIn { return }
+            throw RouterError.sessionExpired("125003")
+        }
+        reloginInProgress = true
+        defer {
+            reloginInProgress = false
+            let waiters = reloginWaiters; reloginWaiters = []
+            waiters.forEach { $0.resume() }
+        }
         let now = Date()
         reloginTimes = reloginTimes.filter { now.timeIntervalSince($0) < 120 }
         guard reloginTimes.count < 3, !password.isEmpty, !host.isEmpty else {
@@ -229,9 +244,9 @@ actor HuaweiClient {
         let signature = Crypto.hmacSHA256(key: Data(authMessage.utf8), message: storedKey)
         let proof = Crypto.hex(Crypto.xor(clientKey, signature))
         // لا fetchSesTok هنا: جلسة جديدة تمسح حالة التحدي المرتبطة بالجلسة الحالية
-        // loginflag=2 كما في الأندرويد المفكوك بالضبط؛ فشل 1.6 كان مع إرسال
-        // قيمة التوكن كاملة بـ# وقتها، وقد أُصلح ذلك بقائمة التوكنات.
-        let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce><loginflag>2</loginflag></request>"
+        // بلا loginflag: على H155 عند فراس كسر الدخول في 1.6 و2.4 (125003
+        // وطرد بعد تغيير IP)، والنسخة التي دخلت كانت بدونه. دليل جهازه أقوى.
+        let body2 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><clientproof>\(proof)</clientproof><finalnonce>\(serverNonce)</finalnonce></request>"
         let xml2: String
         do {
             xml2 = try await request(path: "/api/user/authentication_login", method: "POST", body: body2)
@@ -513,15 +528,34 @@ actor HuaweiClient {
         }
         throw RouterError.api("DATA")
     }
+    /// قراءة WAN خفيفة: طلب واحد فقط (deviceInfo ثلاثة طلبات، وتكرارها كل
+    /// 3 ثوانٍ أثناء إعادة الاتصال كان يجهد الجلسة ويستفز 125003)
+    private func wanIPOnly() async -> String {
+        guard let xml = try? await get("/api/device/information") else { return "" }
+        return Self.tag("WanIPAddress", in: xml) ?? ""
+    }
+    /// IP العام الحقيقي كما يراه الإنترنت (WAN المودم قد يكون CGNAT خاصاً
+    /// يتغير تغيراً بسيطاً؛ فراس لاحظ ذلك). الجوال على واي فاي المودم فهذا
+    /// عنوان خروج المودم نفسه.
+    private func publicIP() async -> String {
+        guard let url = URL(string: "https://api.ipify.org") else { return "" }
+        var req = URLRequest(url: url); req.timeoutInterval = 8
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let ip = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              ip.split(separator: ".").count == 4 else { return "" }
+        return ip
+    }
     private func waitForIP(old: String, seconds: Int,
                            progress: (@Sendable (String) -> Void)? = nil) async -> String {
         var last = ""
         var elapsed = 0
         while elapsed < seconds {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            elapsed += 3
-            if let info = try? await deviceInfo(), !info.wanIP.isEmpty {
-                last = info.wanIP
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            elapsed += 5
+            let ip = await wanIPOnly()
+            if !ip.isEmpty {
+                last = ip
                 if old.isEmpty || last != old { return last }
                 progress?("رجع الاتصال بنفس IP، أنتظر اكتمال التسجيل…")
             } else {
@@ -530,64 +564,75 @@ actor HuaweiClient {
         }
         return last
     }
-    /// تغيير IP بسلوك الأصلي: تأكيد في الواجهة، ثم إعادة اتصال المودم
-    /// (إطفاء/تشغيل بيانات الجوال) وانتظار التسجيل والتحقق أن IP المودم
-    /// الخارجي تغيّر فعلاً. إن أعطى المشغّل نفس العنوان نجرّب مرة ثانية
-    /// بتبديل ملف APN والرجوع للأصلي حتماً، ولا نعلن نجاحاً وهمياً.
+    /// بعد إعادة اتصال WAN قد يبطل الراوتر جلسة المدير؛ نثبت الجلسة بقراءة
+    /// واحدة، وإن ماتت نعيد الدخول مرة واحدة هنا حتى لا يُطرد المستخدم.
+    private func ensureAliveAfterReconnect() async {
+        if (try? await signal()) != nil { return }
+        isLoggedIn = false
+        try? await reloginSilently()
+    }
+    /// تغيير IP بسلوك الأصلي: إعادة اتصال المودم (إطفاء بيانات الجوال مدة
+    /// كافية لفك جلسة PDP ثم تشغيلها) والتحقق من WAN والعام معاً. إن أعطى
+    /// المشغّل نفس العنوان نجرّب تبديل APN والرجوع للأصلي حتماً.
     func changeIP(progress: (@Sendable (String) -> Void)? = nil) async throws -> IPChangeResult {
         progress?("أقرأ IP المودم الحالي…")
-        let oldIP = (try? await deviceInfo())?.wanIP ?? ""
+        let oldIP = await wanIPOnly()
+        let oldPublic = await publicIP()
         let profiles = (try? await apnProfiles()) ?? []
         let original = profiles.first(where: { $0.isDefault })
 
-        // المحاولة الأولى: إعادة اتصال واحدة مثل الأصلي
         progress?("أفصل بيانات المودم لحظات…")
         do {
             try await setMobileData(false)
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            // 4 ثوانٍ كانت قصيرة: المشغّل يعيد نفس العنوان. 10 ثوانٍ لفك PDP.
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
             progress?("أشغّل البيانات وأنتظر IP جديداً…")
             try await ensureMobileDataOn()
-            let ip = await waitForIP(old: oldIP, seconds: 30, progress: progress)
+            let ip = await waitForIP(old: oldIP, seconds: 45, progress: progress)
+            await ensureAliveAfterReconnect()
             if !ip.isEmpty, oldIP.isEmpty || ip != oldIP {
+                let pub = await publicIP()
                 return IPChangeResult(old: oldIP, new: ip, changed: true,
-                                      attempts: 1, method: "إعادة اتصال البيانات")
+                                      attempts: 1, method: "إعادة اتصال البيانات",
+                                      publicOld: oldPublic, publicNew: pub)
             }
             if ip.isEmpty, profiles.count <= 1 { throw RouterError.api("IP") }
         } catch let e as RouterError {
-            // إن فشل الإطفاء نفسه (غير مدعوم) نكمل لتبديل APN،
-            // لكن فشل إعادة التشغيل خطأ صريح لا يُبتلع
             if case .api(let code) = e, code == "DATA" || code == "IP" { throw e }
             try await ensureMobileDataOn()
+            await ensureAliveAfterReconnect()
             if profiles.count <= 1 { throw e }
         }
 
-        // المحاولة الثانية عند رجوع نفس IP: تبديل APN ثم الرجوع للأصلي حتماً
         guard profiles.count > 1, let original,
               let other = profiles.first(where: { !$0.isDefault }) else {
-            let ip = (try? await deviceInfo())?.wanIP ?? ""
+            let ip = await wanIPOnly()
+            let pub = await publicIP()
             return IPChangeResult(old: oldIP, new: ip, changed: false,
-                                  attempts: 1, method: "إعادة اتصال البيانات")
+                                  attempts: 1, method: "إعادة اتصال البيانات",
+                                  publicOld: oldPublic, publicNew: pub)
         }
         progress?("نفس IP، أجرّب تبديل APN والرجوع…")
-        var ip = ""
         do {
             try await setDefaultAPN(index: other.id)
-            _ = await waitForIP(old: oldIP, seconds: 15, progress: progress)
-        } catch {
-            // حتى لو فشل التبديل، الرجوع للأصلي تحت يتحقق منه
-        }
+            _ = await waitForIP(old: oldIP, seconds: 20, progress: progress)
+        } catch { }
         do {
             try await setDefaultAPN(index: original.id)
         } catch {
+            await ensureAliveAfterReconnect()
             throw RouterError.api("APNRESTORE")
         }
         progress?("رجع APN الأصلي، أنتظر IP النهائي…")
-        ip = await waitForIP(old: oldIP, seconds: 30, progress: progress)
-        if ip.isEmpty { ip = (try? await deviceInfo())?.wanIP ?? "" }
+        var ip = await waitForIP(old: oldIP, seconds: 45, progress: progress)
+        if ip.isEmpty { ip = await wanIPOnly() }
+        await ensureAliveAfterReconnect()
         if ip.isEmpty { throw RouterError.api("IP") }
+        let pub = await publicIP()
         return IPChangeResult(old: oldIP, new: ip,
                               changed: oldIP.isEmpty || ip != oldIP,
-                              attempts: 2, method: "تبديل APN والرجوع")
+                              attempts: 2, method: "تبديل APN والرجوع",
+                              publicOld: oldPublic, publicNew: pub)
     }
     func dnsSettings() async throws -> (primary: String, secondary: String) {
         let xml = try await get("/api/dhcp/settings")

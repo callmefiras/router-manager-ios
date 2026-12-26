@@ -281,15 +281,27 @@ final class RouterViewModel: ObservableObject {
         persist(); return true
     }
     func run(_ label: String, _ work: @escaping () async throws -> String) async {
+        pollTask?.cancel(); pollTask = nil // لا استطلاع ينافس الخدمة على الجلسة
         busy = true; statusMessage = label
+        var failure: Error?
         do { statusMessage = try await work() }
-        catch let e as RouterError {
-            if case .sessionExpired = e { pollTask?.cancel(); pollTask = nil; connected = false }
-            statusMessage = e.localizedDescription
-        }
-        catch { statusMessage = error.localizedDescription }
+        catch { failure = error }
         busy = false
-        if connected { await refreshSignal() } // طلب واحد هادي بعد الخدمة
+        if let failure {
+            if let e = failure as? RouterError, case .sessionExpired = e {
+                // لا طرد نهائي: إعادة اتصال واحدة تلقائية، وإن نجحت نبقى داخل
+                connected = false
+                await connect()
+                statusMessage = connected
+                    ? "انتهت الجلسة وأعدت الاتصال تلقائياً. \(e.localizedDescription)"
+                    : e.localizedDescription
+            } else if let e = failure as? RouterError {
+                statusMessage = e.localizedDescription
+            } else {
+                statusMessage = failure.localizedDescription
+            }
+        }
+        if connected { startPolling(); await refreshSignal() }
     }
     func saveReading(place: String) {
         readings.insert(Reading(place: place, rsrp: signal.rsrp, sinr: signal.sinr, score: signal.score), at: 0)
