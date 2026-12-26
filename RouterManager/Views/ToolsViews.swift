@@ -216,13 +216,15 @@ struct AntennaView: View {
                     if !vm.signal.nrSecBand.isEmpty {
                         antennaCard(type: "5G", band: vm.signal.nrSecBand, cell: vm.signal.nrSecPci,
                                     channel: vm.signal.nrSecEarfcn, bw: vm.signal.nrSecBw,
-                                    rsrp: nil, sinr: nil, rssi: nil, rsrq: nil,
+                                    rsrp: vm.signal.nrSecRsrp, sinr: vm.signal.nrSecSinr,
+                                    rssi: vm.signal.nrSecRssi, rsrq: vm.signal.nrSecRsrq,
                                     isNR: true, secondary: true)
                     }
                     if !vm.signal.secBand.isEmpty {
                         antennaCard(type: "4G", band: vm.signal.secBand, cell: vm.signal.secPci,
                                     channel: vm.signal.secEarfcn, bw: vm.signal.secBw,
-                                    rsrp: nil, sinr: nil, rssi: nil, rsrq: nil,
+                                    rsrp: vm.signal.secRsrp, sinr: vm.signal.secSinr,
+                                    rssi: vm.signal.secRssi, rsrq: vm.signal.secRsrq,
                                     isNR: false, secondary: true)
                     }
                 }
@@ -308,7 +310,7 @@ struct AntennaView: View {
                 metric("الاستقبال", rssi, "rssi", "dBm", isNR)
                 metric("الجودة", rsrq, "rsrq", "dB", isNR)
             }
-            if !secondary {
+            Group {
                 HStack(spacing: 6) {
                     footerCell("قوة الإشارة", quality(rsrp), Theme.orange)
                     footerCell("الاتجاه", "\(trend >= 0 ? "يتحسن" : "تضعف") \(String(format: "%+.0f", trend)) dB",

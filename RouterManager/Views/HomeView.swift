@@ -235,8 +235,8 @@ struct HomeView: View {
                 infoCell("DNS", [vm.dnsPrimary, vm.dnsSecondary].filter { !$0.isEmpty }.joined(separator: " / "),
                          "globe", maskedValue: vm.dnsPrimary)
                 HStack(spacing: 8) {
-                    infoCell("تنزيل", formatRate(vm.traffic.downloadRate), "arrow.down.circle.fill")
-                    infoCell("رفع", formatRate(vm.traffic.uploadRate), "arrow.up.circle.fill")
+                    infoCell("تنزيل", formatRateSmall(vm.traffic.downloadRate), "arrow.down.circle.fill")
+                    infoCell("رفع", formatRateSmall(vm.traffic.uploadRate), "arrow.up.circle.fill")
                     infoCell("أجهزة", vm.hosts.isEmpty ? "" : "\(vm.hosts.count)", "wifi")
                 }
                 NavigationLink { DeviceInfoView() } label: {

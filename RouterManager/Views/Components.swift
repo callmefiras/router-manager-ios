@@ -52,7 +52,7 @@ struct GaugeView: View {
                         .font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(color)
                     Text(unit).font(.caption2).foregroundStyle(.gray)
                 }
-            }.frame(width: 52, height: 52)
+            }.frame(width: 56, height: 56)
         }
     }
 }
@@ -103,6 +103,11 @@ struct SectionTitle: View {
     }
 }
 
+func formatRateSmall(_ bytesPerSecond: Double) -> String {
+    let kbps = bytesPerSecond * 8 / 1000
+    return kbps >= 1000 ? String(format: "%.1fMbps", kbps / 1000)
+                        : String(format: "%.1fKbps", kbps)
+}
 func formatRate(_ bytesPerSecond: Double) -> String {
     String(format: "%.1f Mbps", bytesPerSecond * 8 / 1_000_000)
 }
