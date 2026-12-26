@@ -26,7 +26,7 @@ struct Card<Content: View>: View {
     var border: Color = Color.white.opacity(0.08)
     @ViewBuilder var content: Content
     var body: some View {
-        content.padding(8)
+        content.padding(6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card)
             .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -39,8 +39,8 @@ struct GaugeView: View {
     var minV: Double; var maxV: Double; var color: Color = Theme.green
     var body: some View {
         let fraction = value.map { min(1, max(0, ($0 - minV) / (maxV - minV))) } ?? 0
-        VStack(spacing: 4) {
-            Text(title).font(.system(size: 9)).foregroundStyle(.gray)
+        VStack(spacing: 2) {
+            Text(title).font(.system(size: 8)).foregroundStyle(.gray)
                 .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             ZStack {
                 Circle().stroke(Color.white.opacity(0.12), lineWidth: 5.5)
@@ -49,10 +49,10 @@ struct GaugeView: View {
                     .rotationEffect(.degrees(-90))
                 VStack(spacing: 0) {
                     Text(value.map { String(format: "%.0f", $0) } ?? "—")
-                        .font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(color)
+                        .font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(color)
                     Text(unit).font(.caption2).foregroundStyle(.gray)
                 }
-            }.frame(width: 58, height: 58)
+            }.frame(width: 52, height: 52)
         }
     }
 }
@@ -81,7 +81,7 @@ struct ServiceTile: View {
                 Text(subtitle).font(.system(size: 9)).foregroundStyle(.gray)
                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
             }
-        }.frame(maxWidth: .infinity, minHeight: 84).padding(.horizontal, 4).padding(.vertical, 7)
+        }.frame(maxWidth: .infinity, minHeight: 76).padding(.horizontal, 4).padding(.vertical, 5)
             .background(color.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(color.opacity(0.42)))
     }
@@ -159,9 +159,9 @@ struct SignalDisplayView: View {
     private func chip(_ field: String, _ label: String, _ value: String, _ color: Color) -> some View {
         Hideable(field: field, hidden: hidden, editing: editing, onTap: onToggle) {
             VStack(spacing: 2) {
-                Text(label).font(.system(size: 10)).foregroundStyle(.gray).lineLimit(1)
-                Text(value.isEmpty ? "—" : value).font(.system(size: 14, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(color)
-            }.frame(maxWidth: .infinity, minHeight: 46).padding(.vertical, 4)
+                Text(label).font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
+                Text(value.isEmpty ? "—" : value).font(.system(size: 13, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(color)
+            }.frame(maxWidth: .infinity, height: 38)
                 .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.5)))
         }
@@ -224,8 +224,8 @@ struct SignalDisplayView: View {
             : CellInfo(pci: signal.secPci, earfcn: signal.secEarfcn, band: signal.secBand, bw: signal.secBw, type: "4G", isSecondary: true)
         let sec: CellInfo? = fromSignal.band.isEmpty ? (isNR ? secondaryNR : secondaryLTE) : fromSignal
         let tint = isNR ? Theme.purple : Theme.green
-        return VStack(spacing: 9) {
-            HStack(spacing: 8) {
+        return VStack(spacing: 6) {
+            HStack(spacing: 5) {
                 chip("type", "النوع", type, tint)
                 chip("band", "التردد", band, tint)
                 chip("cell", "الخلية", cell, .white)
@@ -260,12 +260,12 @@ struct SignalDisplayView: View {
                     Text("ثانوي").font(.caption.bold()).foregroundStyle(.gray)
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .overlay(Capsule().stroke(Color.gray.opacity(0.5)))
-                }.font(.footnote).padding(.horizontal, 12).frame(minHeight: 34)
+                }.font(.footnote).padding(.horizontal, 10).frame(height: 30)
                     .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08)))
             }
             }
-        }.padding(8)
+        }.padding(6)
             .background(Theme.card2.opacity(0.55))
             .clipShape(RoundedRectangle(cornerRadius: 15))
             .overlay(RoundedRectangle(cornerRadius: 15).stroke(tint.opacity(0.55), lineWidth: 1.2))
@@ -273,7 +273,7 @@ struct SignalDisplayView: View {
     private var gauges: some View {
         Group {
             if bothBands {
-                VStack(spacing: 10) {
+                VStack(spacing: 7) {
                     bandCard(isNR: false)
                     bandCard(isNR: true)
                 }
