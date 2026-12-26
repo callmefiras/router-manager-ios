@@ -69,6 +69,7 @@ actor HuaweiClient {
                     ?? http.value(forHTTPHeaderField: "__RequestVerificationTokenone")
                     ?? http.value(forHTTPHeaderField: "__RequestVerificationTokentwo")
                 if let rotated, !rotated.isEmpty { token = rotated }
+                else if method == "POST" { token = "" } // مستهلك ولم يدوّر: يُجلب طازج قبل الكتابة التالية
                 if let cookie = http.value(forHTTPHeaderField: "Set-Cookie"),
                    let r = cookie.range(of: "SessionID=") {
                     let tail = cookie[r.lowerBound...]
@@ -159,12 +160,12 @@ actor HuaweiClient {
         isLoggedIn = true
     }
 
-    /// إعادة دخول صامتة عند 125003 مرة واحدة فقط في دقيقتين:
+    /// إعادة دخول صامتة عند 125003 بحد أقصى 3 مرات في دقيقتين مع تراجع:
     /// تكرار الدخول نفسه كان يرسل إشارات تقطع الجلسة وتقرّب قفل المحاولات.
     private func reloginSilently() async throws {
         let now = Date()
         reloginTimes = reloginTimes.filter { now.timeIntervalSince($0) < 120 }
-        guard reloginTimes.count < 1, !password.isEmpty, !host.isEmpty else {
+        guard reloginTimes.count < 3, !password.isEmpty, !host.isEmpty else {
             throw RouterError.sessionExpired("125003")
         }
         if let last = reloginTimes.last {
@@ -278,6 +279,7 @@ actor HuaweiClient {
     }
     func post(_ path: String, _ body: String) async throws -> String {
         try await ensureSession()
+        if token.isEmpty { try? await fetchSesTok() }
         do { return try await request(path: path, method: "POST", body: body) }
         catch RouterError.sessionExpired(_) {
             try await reloginSilently()
@@ -374,8 +376,16 @@ actor HuaweiClient {
         d.wanIP = Self.tag("WanIPAddress", in: xml) ?? ""
         d.macAddress = Self.tag("MacAddress1", in: xml) ?? ""
         d.uptime = Self.tag("uptime", in: xml) ?? ""
-        if d.wanIP.isEmpty, let plmn = try? await get("/api/net/current-plmn") {
-            d.wanIP = Self.tag("WanIPAddress", in: plmn) ?? ""
+        d.wanIPv6 = Self.tag("WanIPv6Address", in: xml) ?? Self.tag("IPv6WanIPAddress", in: xml) ?? ""
+        d.simStatus = Self.tag("SimStatus", in: xml) ?? ""
+        if let plmn = try? await get("/api/net/current-plmn") {
+            if d.wanIP.isEmpty { d.wanIP = Self.tag("WanIPAddress", in: plmn) ?? "" }
+            d.operatorName = Self.tag("FullName", in: plmn) ?? Self.tag("ShortName", in: plmn)
+                ?? Self.tag("OperatorName", in: plmn) ?? ""
+        }
+        if let status = try? await get("/api/monitoring/status") {
+            d.connectionStatus = Self.tag("ConnectionStatus", in: status) ?? ""
+            if d.simStatus.isEmpty { d.simStatus = Self.tag("SimStatus", in: status) ?? "" }
         }
         return d
     }
@@ -416,7 +426,18 @@ actor HuaweiClient {
     }
     func connectedHosts() async throws -> [ConnectedHost] {
         var hosts: [ConnectedHost] = []
-        if let xml = try? await get("/api/wlan/host-list") {
+        // HostInfo هو مسار الأصلي ويفرّق سلكي/لاسلكي إن كشفه الإصدار
+        if let xml = try? await get("/api/system/HostInfo") {
+            for b in Self.blocks("Host", in: xml) {
+                let iface = (Self.tag("InterfaceType", in: b) ?? Self.tag("ConnectType", in: b) ?? "").lowercased()
+                hosts.append(ConnectedHost(name: Self.tag("HostName", in: b) ?? Self.tag("Name", in: b) ?? "جهاز",
+                                           ip: Self.tag("IpAddress", in: b) ?? Self.tag("IPAddress", in: b) ?? "",
+                                           mac: Self.tag("MacAddress", in: b) ?? "",
+                                           isActive: (Self.tag("Active", in: b) ?? "1") == "1",
+                                           isWired: iface.contains("lan") || iface.contains("eth") || iface == "1"))
+            }
+        }
+        if hosts.isEmpty, let xml = try? await get("/api/wlan/host-list") {
             for b in Self.blocks("Host", in: xml) {
                 hosts.append(ConnectedHost(name: Self.tag("HostName", in: b) ?? "جهاز",
                                            ip: Self.tag("IpAddress", in: b) ?? "",
@@ -428,10 +449,14 @@ actor HuaweiClient {
             for b in Self.blocks("Host", in: xml) {
                 hosts.append(ConnectedHost(name: Self.tag("HostName", in: b) ?? "جهاز",
                                            ip: Self.tag("IpAddress", in: b) ?? "",
-                                           mac: Self.tag("MacAddress", in: b) ?? ""))
+                                           mac: Self.tag("MacAddress", in: b) ?? "", isWired: true))
             }
         }
         return hosts
+    }
+    func renameHost(mac: String, name: String) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><MacAddress>\(Self.esc(mac))</MacAddress><HostName>\(Self.esc(name))</HostName></request>"
+        _ = try await post("/api/lan/changedevicename", body)
     }
 
     // MARK: - APN / IP / DNS
@@ -459,40 +484,99 @@ actor HuaweiClient {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><dataswitch>\(on ? 1 : 0)</dataswitch></request>"
         _ = try await post("/api/dialup/mobile-dataswitch", body)
     }
-    private func waitForIP(old: String, seconds: Int) async -> String {
-        var last = ""
-        for _ in 0..<(seconds / 3) {
+    func mobileDataOn() async -> Bool? {
+        guard let xml = try? await get("/api/dialup/mobile-dataswitch"),
+              let v = Self.tag("dataswitch", in: xml) else { return nil }
+        return v == "1"
+    }
+    /// إعادة تشغيل البيانات مضمونة المحاولة: لا نترك المودم مطفياً أبداً
+    private func ensureMobileDataOn() async throws {
+        for attempt in 0..<3 {
+            do {
+                try await setMobileData(true)
+                if await mobileDataOn() != false { return }
+            } catch {
+                if attempt == 2 { throw RouterError.api("DATA") }
+            }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
+        }
+        throw RouterError.api("DATA")
+    }
+    private func waitForIP(old: String, seconds: Int,
+                           progress: (@Sendable (String) -> Void)? = nil) async -> String {
+        var last = ""
+        var elapsed = 0
+        while elapsed < seconds {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            elapsed += 3
             if let info = try? await deviceInfo(), !info.wanIP.isEmpty {
                 last = info.wanIP
-                if last != old { return last }
+                if old.isEmpty || last != old { return last }
+                progress?("رجع الاتصال بنفس IP، أنتظر اكتمال التسجيل…")
+            } else {
+                progress?("بانتظار تسجيل المودم بالشبكة…")
             }
         }
         return last
     }
-    /// تغيير IP فعلياً مثل الأصلي: إعادة اتصال المودم ثم تحقق أن العنوان تغيّر.
-    /// أولاً تبديل APN والرجوع، وإن رجع نفس IP نجرّب إطفاء/تشغيل البيانات.
-    /// لا نعلن نجاحاً إلا بتغيّر فعلي؛ وإن أعطى المشغّل نفس العنوان نقولها صراحة.
-    func changeIP() async throws -> (old: String, new: String, changed: Bool) {
+    /// تغيير IP بسلوك الأصلي: تأكيد في الواجهة، ثم إعادة اتصال المودم
+    /// (إطفاء/تشغيل بيانات الجوال) وانتظار التسجيل والتحقق أن IP المودم
+    /// الخارجي تغيّر فعلاً. إن أعطى المشغّل نفس العنوان نجرّب مرة ثانية
+    /// بتبديل ملف APN والرجوع للأصلي حتماً، ولا نعلن نجاحاً وهمياً.
+    func changeIP(progress: (@Sendable (String) -> Void)? = nil) async throws -> IPChangeResult {
+        progress?("أقرأ IP المودم الحالي…")
         let oldIP = (try? await deviceInfo())?.wanIP ?? ""
         let profiles = (try? await apnProfiles()) ?? []
-        var ip = ""
-        if profiles.count > 1, let current = profiles.first(where: { $0.isDefault }),
-           let other = profiles.first(where: { !$0.isDefault }) {
-            try await setDefaultAPN(index: other.id)
-            ip = await waitForIP(old: oldIP, seconds: 15)
-            // الرجوع للملف الأصلي دائماً (تراجع)، حتى لو تغيّر IP على البديل
-            try? await setDefaultAPN(index: current.id)
-            ip = await waitForIP(old: oldIP, seconds: 18)
-        }
-        if ip.isEmpty || ip == oldIP {
+        let original = profiles.first(where: { $0.isDefault })
+
+        // المحاولة الأولى: إعادة اتصال واحدة مثل الأصلي
+        progress?("أفصل بيانات المودم لحظات…")
+        do {
             try await setMobileData(false)
-            try await Task.sleep(nanoseconds: 5_000_000_000)
-            try await setMobileData(true)
-            ip = await waitForIP(old: oldIP, seconds: 24)
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            progress?("أشغّل البيانات وأنتظر IP جديداً…")
+            try await ensureMobileDataOn()
+            let ip = await waitForIP(old: oldIP, seconds: 30, progress: progress)
+            if !ip.isEmpty, oldIP.isEmpty || ip != oldIP {
+                return IPChangeResult(old: oldIP, new: ip, changed: true,
+                                      attempts: 1, method: "إعادة اتصال البيانات")
+            }
+            if ip.isEmpty, profiles.count <= 1 { throw RouterError.api("IP") }
+        } catch let e as RouterError {
+            // إن فشل الإطفاء نفسه (غير مدعوم) نكمل لتبديل APN،
+            // لكن فشل إعادة التشغيل خطأ صريح لا يُبتلع
+            if case .api(let code) = e, code == "DATA" || code == "IP" { throw e }
+            try await ensureMobileDataOn()
+            if profiles.count <= 1 { throw e }
         }
+
+        // المحاولة الثانية عند رجوع نفس IP: تبديل APN ثم الرجوع للأصلي حتماً
+        guard profiles.count > 1, let original,
+              let other = profiles.first(where: { !$0.isDefault }) else {
+            let ip = (try? await deviceInfo())?.wanIP ?? ""
+            return IPChangeResult(old: oldIP, new: ip, changed: false,
+                                  attempts: 1, method: "إعادة اتصال البيانات")
+        }
+        progress?("نفس IP، أجرّب تبديل APN والرجوع…")
+        var ip = ""
+        do {
+            try await setDefaultAPN(index: other.id)
+            _ = await waitForIP(old: oldIP, seconds: 15, progress: progress)
+        } catch {
+            // حتى لو فشل التبديل، الرجوع للأصلي تحت يتحقق منه
+        }
+        do {
+            try await setDefaultAPN(index: original.id)
+        } catch {
+            throw RouterError.api("APNRESTORE")
+        }
+        progress?("رجع APN الأصلي، أنتظر IP النهائي…")
+        ip = await waitForIP(old: oldIP, seconds: 30, progress: progress)
         if ip.isEmpty { ip = (try? await deviceInfo())?.wanIP ?? "" }
-        return (oldIP, ip, !ip.isEmpty && ip != oldIP)
+        if ip.isEmpty { throw RouterError.api("IP") }
+        return IPChangeResult(old: oldIP, new: ip,
+                              changed: oldIP.isEmpty || ip != oldIP,
+                              attempts: 2, method: "تبديل APN والرجوع")
     }
     func dnsSettings() async throws -> (primary: String, secondary: String) {
         let xml = try await get("/api/dhcp/settings")
@@ -531,44 +615,107 @@ actor HuaweiClient {
         """
         _ = try await post("/api/dhcp/settings", body)
         let after = try await dnsSettings()
-        if manual && after.primary != primary { throw RouterError.api("DNS") }
+        if manual && (after.primary != primary
+                      || (!secondary.isEmpty && after.secondary != secondary)) {
+            throw RouterError.api("DNS")
+        }
         return after
     }
 
     // MARK: - النطاقات والخلية والأوضاع
+    private func netModeXML() async throws -> String { try await get("/api/net/net-mode") }
+    private func netModeBody(mode: String, networkBand: String, lte: String, nr: String) -> String {
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><NetworkMode>\(mode)</NetworkMode><NetworkBand>\(networkBand)</NetworkBand><LTEBand>\(lte)</LTEBand><NRBand>\(nr)</NRBand></request>"
+    }
+    /// النطاقات الحالية والمختارة فعلياً على المودم
+    func currentBands() async throws -> (lte: Set<BandOption>, nr: Set<BandOption>, mode: String) {
+        let xml = try await netModeXML()
+        return (Bands.decodeMask(Self.tag("LTEBand", in: xml) ?? "", options: Bands.lte),
+                Bands.decodeMask(Self.tag("NRBand", in: xml) ?? "", options: Bands.nr),
+                Self.tag("NetworkMode", in: xml) ?? "00")
+    }
+    /// النطاقات المدعومة من الجهاز نفسه (net-mode-list) إن كشفها الإصدار
+    func supportedBands() async -> (lte: Set<BandOption>, nr: Set<BandOption>)? {
+        guard let xml = try? await get("/api/net/net-mode-list") else { return nil }
+        let lte = Bands.decodeMask(Self.tag("LTEBand", in: xml) ?? "", options: Bands.lte)
+        let nr = Bands.decodeMask(Self.tag("NRBand", in: xml) ?? "", options: Bands.nr)
+        return (lte.isEmpty && nr.isEmpty) ? nil : (lte, nr)
+    }
     func setBands(lte: Set<BandOption>, nr: Set<BandOption>, mode: NetworkMode) async throws {
         let lteMask = lte.isEmpty ? "7FFFFFFFFFFFFFFF" : Bands.mask(lte)
         let nrMask = nr.isEmpty ? "3FFFFFFFFFFFFFFF" : Bands.mask(nr)
-        // الطريقة الحديثة أولاً (H155/H158) ثم الكلاسيكية
-        let modern = """
-        <?xml version="1.0" encoding="UTF-8"?><request><NetworkMode>\(mode.rawValue)</NetworkMode>\
-        <NetworkBand>3FFFFFFF</NetworkBand><LTEBand>\(lteMask)</LTEBand><NRBand>\(nrMask)</NRBand></request>
-        """
-        _ = try await post("/api/net/net-mode", modern)
-        // تحقق بإعادة القراءة إن كشفها الجهاز؛ اختلاف القناع يعني عدم تنفيذ
-        if let xml = try? await get("/api/net/net-mode"),
-           let applied = Self.tag("LTEBand", in: xml), !applied.isEmpty,
-           applied.uppercased() != lteMask.uppercased() {
-            throw RouterError.api("BAND")
+        // نحفظ السابق للتراجع، ونحافظ على وضع الشبكة الحالي بدل تصفيره
+        let before = try? await netModeXML()
+        let keepMode = before.flatMap { Self.tag("NetworkMode", in: $0) } ?? mode.rawValue
+        let networkBand = before.flatMap { Self.tag("NetworkBand", in: $0) } ?? "3FFFFFFF"
+        do {
+            _ = try await post("/api/net/net-mode",
+                               netModeBody(mode: keepMode, networkBand: networkBand, lte: lteMask, nr: nrMask))
+            if let xml = try? await netModeXML() {
+                let appliedLTE = Self.tag("LTEBand", in: xml) ?? ""
+                let appliedNR = Self.tag("NRBand", in: xml) ?? ""
+                let lteOK = appliedLTE.isEmpty
+                    || Bands.normalizedMask(appliedLTE) == Bands.normalizedMask(lteMask)
+                let nrOK = appliedNR.isEmpty
+                    || Bands.normalizedMask(appliedNR) == Bands.normalizedMask(nrMask)
+                if !lteOK || !nrOK { throw RouterError.api("BAND") }
+            }
+        } catch {
+            if let before {
+                _ = try? await post("/api/net/net-mode", netModeBody(
+                    mode: Self.tag("NetworkMode", in: before) ?? "00",
+                    networkBand: Self.tag("NetworkBand", in: before) ?? "3FFFFFFF",
+                    lte: Self.tag("LTEBand", in: before) ?? "7FFFFFFFFFFFFFFF",
+                    nr: Self.tag("NRBand", in: before) ?? "3FFFFFFFFFFFFFFF"))
+            }
+            throw error
         }
     }
     func setNetworkMode(_ mode: NetworkMode) async throws {
-        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><NetworkMode>\(mode.rawValue)</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>7FFFFFFFFFFFFFFF</LTEBand><NRBand>3FFFFFFFFFFFFFFF</NRBand></request>"
-        _ = try await post("/api/net/net-mode", body)
+        // تغيير الوضع فقط: النطاقات المقفلة تبقى كما هي (كانت تُصفّر سابقاً)
+        let before = try? await netModeXML()
+        let networkBand = before.flatMap { Self.tag("NetworkBand", in: $0) } ?? "3FFFFFFF"
+        let lte = before.flatMap { Self.tag("LTEBand", in: $0) } ?? "7FFFFFFFFFFFFFFF"
+        let nr = before.flatMap { Self.tag("NRBand", in: $0) } ?? "3FFFFFFFFFFFFFFF"
+        do {
+            _ = try await post("/api/net/net-mode",
+                               netModeBody(mode: mode.rawValue, networkBand: networkBand, lte: lte, nr: nr))
+            if let xml = try? await netModeXML(),
+               let applied = Self.tag("NetworkMode", in: xml), !applied.isEmpty,
+               applied != mode.rawValue { throw RouterError.api("MODE") }
+        } catch {
+            if let before {
+                _ = try? await post("/api/net/net-mode", netModeBody(
+                    mode: Self.tag("NetworkMode", in: before) ?? "00",
+                    networkBand: networkBand, lte: lte, nr: nr))
+            }
+            throw error
+        }
     }
     /// تنشيط الدمج: إعادة تطبيق النطاقات الحالية لإيقاظ الاتصال الخامل
     func activateAggregation(lte: Set<BandOption>, nr: Set<BandOption>) async throws {
-        try await setBands(lte: lte, nr: nr, mode: .auto)
+        if lte.isEmpty && nr.isEmpty, let current = try? await currentBands() {
+            try await setBands(lte: current.lte, nr: current.nr, mode: .auto)
+        } else {
+            try await setBands(lte: lte, nr: nr, mode: .auto)
+        }
     }
     func lockCell(freq: String, band: String, cellId: String, isNR: Bool) async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><mode>\(isNR ? 1 : 0)</mode><enable>3</enable><freq>\(freq)</freq><band>\(band)</band><cellid>\(cellId)</cellid></request>"
         _ = try await post("/api/net/lock-freq", body)
+        // تحقق إن كشف الإصدار حالة القفل؛ غياب الحقول لا يعني فشلاً
+        if let xml = try? await get("/api/net/lock-freq"),
+           let appliedFreq = Self.tag("freq", in: xml), !appliedFreq.isEmpty,
+           appliedFreq != freq { throw RouterError.api("CELLLOCK") }
     }
     func unlockCell() async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><mode>0</mode><enable>0</enable><freq></freq><band></band><cellid></cellid></request>"
         _ = try await post("/api/net/lock-freq", body)
+        if let xml = try? await get("/api/net/lock-freq"),
+           let enable = Self.tag("enable", in: xml), !enable.isEmpty, enable != "0" {
+            throw RouterError.api("CELLLOCK")
+        }
     }
-
     // MARK: - SMS والجهاز
     func smsList() async throws -> [SMSMessage] {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><PageIndex>1</PageIndex><ReadCount>50</ReadCount><BoxType>1</BoxType><SortType>0</SortType><Ascending>0</Ascending><UnreadPreferred>0</UnreadPreferred></request>"
@@ -589,6 +736,17 @@ actor HuaweiClient {
     func deleteSMS(index: String) async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Index>\(index)</Index></request>"
         _ = try await post("/api/sms/delete-sms", body)
+    }
+    func markSMSRead(index: String) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Index>\(index)</Index></request>"
+        _ = try await post("/api/sms/set-read", body)
+    }
+    func smsUnreadCount() async -> Int? {
+        guard let xml = try? await get("/api/sms/sms-count") else { return nil }
+        for tag in ["LocalUnread", "Unread", "NewMsg"] {
+            if let v = Self.tag(tag, in: xml), let n = Int(v) { return n }
+        }
+        return nil
     }
     func reboot() async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Control>1</Control></request>"
@@ -685,6 +843,63 @@ extension HuaweiClient {
     func updateAPN(id: String, name: String, apn: String, makeDefault: Bool) async throws {
         let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Profile><Index>\(id)</Index><Name>\(Self.esc(name))</Name><ApnName>\(Self.esc(apn))</ApnName><DialupNum>*99#</DialupNum><Username></Username><Password></Password><AuthMode>0</AuthMode><IpType>0</IpType></Profile></request>"
         _ = try await post("/api/dialup/profiles", body)
+        let profiles = try await apnProfiles()
+        guard let saved = profiles.first(where: { $0.id == id }), saved.apn == apn else {
+            throw RouterError.api("APN")
+        }
         if makeDefault { try await setDefaultAPN(index: id) }
+    }
+    /// إنشاء ملف APN جديد بأول رقم فاضي ثم التحقق من ظهوره
+    func createAPN(name: String, apn: String, makeDefault: Bool) async throws {
+        let existing = try await apnProfiles()
+        let used = Set(existing.compactMap { Int($0.id) })
+        var index = 1
+        while used.contains(index) { index += 1 }
+        try await updateAPN(id: String(index), name: name, apn: apn, makeDefault: makeDefault)
+    }
+    func deleteAPN(id: String) async throws {
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Delete>\(id)</Delete></request>"
+        _ = try await post("/api/dialup/profiles", body)
+        let profiles = try await apnProfiles()
+        if profiles.contains(where: { $0.id == id }) { throw RouterError.api("APN") }
+    }
+    /// وضع DNS الحالي فعلياً: تلقائي/يدوي مع القيم، لخانة DNS
+    func dnsMode() async throws -> (manual: Bool, primary: String, secondary: String) {
+        let xml = try await get("/api/dhcp/settings")
+        let manual = (Self.tag("DnsStatus", in: xml) ?? "0") == "1"
+            || (Self.tag("dynamicsetdnsmanual", in: xml) ?? "0") == "1"
+        let values = try await dnsSettings()
+        return (manual, values.primary, values.secondary)
+    }
+    func gameTurboStatus() async -> Bool? {
+        for path in ["/api/net/higame", "/api/device/higame", "/api/net/game-mode"] {
+            if let xml = try? await get(path) {
+                for tag in ["HiGameStatus", "GameMode", "Status"] {
+                    if let v = Self.tag(tag, in: xml) { return v == "1" }
+                }
+            }
+        }
+        return nil
+    }
+    func dmzStatus() async -> (enabled: Bool, ip: String)? {
+        guard let xml = try? await get("/api/security/dmz") else { return nil }
+        return ((Self.tag("DmzStatus", in: xml) ?? "0") == "1",
+                Self.tag("DmzIPAddress", in: xml) ?? "")
+    }
+    /// فحص تحديث البرمجية وCWMP قراءةً فقط كما في الأصلي
+    func onlineUpdateStatus() async -> String {
+        for path in ["/api/online-update/check-new-version", "/api/online-update/status"] {
+            if let xml = try? await get(path) {
+                for tag in ["version", "Version", "NewVersion", "status", "Status"] {
+                    if let v = Self.tag(tag, in: xml), !v.isEmpty { return v }
+                }
+                return "لا تحديث ظاهر"
+            }
+        }
+        return "غير مدعوم في هذا الإصدار"
+    }
+    func cwmpStatus() async -> String {
+        guard let xml = try? await get("/api/cwmp/basic-info") else { return "غير مدعوم في هذا الإصدار" }
+        return Self.tag("CwmpStatus", in: xml) ?? Self.tag("Status", in: xml) ?? "مقروء من المودم"
     }
 }

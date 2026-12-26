@@ -41,6 +41,8 @@ struct DeviceInfo: Equatable {
     var deviceName = ""; var serial = ""; var imei = ""; var imsi = ""
     var hardwareVersion = ""; var softwareVersion = ""; var wanIP = ""
     var macAddress = ""; var uptime = ""
+    var operatorName = ""; var wanIPv6 = ""; var simStatus = ""
+    var connectionStatus = ""; var cwmpStatus = ""; var updateStatus = ""
 }
 
 struct TrafficInfo: Equatable {
@@ -57,7 +59,7 @@ struct APNProfile: Identifiable, Equatable {
 struct ConnectedHost: Identifiable, Equatable {
     var id = UUID()
     var name: String = ""; var ip: String = ""; var mac: String = ""
-    var isActive: Bool = true
+    var isActive: Bool = true; var isWired: Bool = false
 }
 
 struct SMSMessage: Identifiable, Equatable {
@@ -82,17 +84,41 @@ struct BandOption: Identifiable, Hashable {
     var id: String { "\(isNR ? "N" : "B")\(number)" }
     var number: Int; var isNR: Bool
     var label: String { isNR ? "N\(number)" : "B\(number)" }
-    // بت القناع في واجهة HiLink الكلاسيكية: النطاق n يقابل البت (n-1)
-    var maskBit: UInt64 { number >= 1 && number <= 64 ? (UInt64(1) << UInt64(number - 1)) : 0 }
+    // بت القناع: النطاق n يقابل البت (n-1). نطاقات NR مثل N77/N78 تتجاوز
+    // 64 بت، لذلك القناع يُبنى كنص hex كبير لا كـ UInt64 (كان يصير صفراً).
+    var maskBitIndex: Int { max(0, number - 1) }
 }
 
 enum Bands {
     static let lte: [BandOption] = [1, 3, 5, 7, 8, 20, 28, 32, 38, 40, 41, 42, 43].map { BandOption(number: $0, isNR: false) }
     static let nr: [BandOption] = [1, 3, 5, 7, 8, 20, 28, 38, 40, 41, 77, 78, 79].map { BandOption(number: $0, isNR: true) }
     static func mask(_ selected: Set<BandOption>) -> String {
-        var m: UInt64 = 0
-        for b in selected { m |= b.maskBit }
-        return String(format: "%llX", m)
+        if selected.isEmpty { return "0" }
+        var digits: [Int] = [] // خانات hex من الأقل أهمية
+        for b in selected {
+            let digit = b.maskBitIndex / 4, bit = b.maskBitIndex % 4
+            while digits.count <= digit { digits.append(0) }
+            digits[digit] |= (1 << bit)
+        }
+        return digits.reversed().map { String($0, radix: 16, uppercase: true) }.joined()
+    }
+    static func normalizedMask(_ raw: String) -> String {
+        let t = raw.uppercased().trimmingCharacters(in: .whitespaces)
+            .drop(while: { $0 == "0" })
+        return t.isEmpty ? "0" : String(t)
+    }
+    static func decodeMask(_ raw: String, options: [BandOption]) -> Set<BandOption> {
+        let hex = Array(raw.uppercased().trimmingCharacters(in: .whitespaces))
+        guard !hex.isEmpty else { return [] }
+        var out: Set<BandOption> = []
+        for option in options {
+            let digitFromRight = option.maskBitIndex / 4
+            let bit = option.maskBitIndex % 4
+            let idx = hex.count - 1 - digitFromRight
+            guard idx >= 0, let value = Int(String(hex[idx]), radix: 16) else { continue }
+            if value & (1 << bit) != 0 { out.insert(option) }
+        }
+        return out
     }
 }
 
@@ -122,7 +148,12 @@ enum RouterError: LocalizedError {
             case "125001", "125002", "125003": return "انتهت جلسة الراوتر أو رُفضت (\(m)). أعد الاتصال مرة واحدة، ولا تكرر بسرعة حتى لا تُقفل المحاولات."
             case "DNS": return "المودم لم يثبّت DNS الجديد عند إعادة القراءة؛ لم يُعلن نجاح وهمي."
             case "APN": return "المودم لم يبدّل ملف APN الافتراضي عند التحقق."
-            case "BAND": return "المودم لم يثبّت النطاقات عند إعادة القراءة."
+            case "BAND": return "المودم لم يثبّت النطاقات عند إعادة القراءة، ورجعنا للإعداد السابق إن أمكن."
+            case "MODE": return "المودم لم يثبّت وضع الشبكة عند إعادة القراءة، ورجعنا للوضع السابق إن أمكن."
+            case "CELLLOCK": return "المودم لم يثبّت قفل الخلية عند إعادة القراءة."
+            case "IP": return "أُعيد اتصال المودم لكن IP لم يظهر بعد؛ انتظر قليلاً ثم حدّث."
+            case "DATA": return "تعذّر التأكد من إعادة تشغيل بيانات المودم؛ تحقق من صفحة الراوتر."
+            case "APNRESTORE": return "تغيّر الاتصال لكن تعذّرت إعادة ملف APN الأصلي؛ راجعه من تغيير APN."
             default: return "خطأ من الراوتر: \(m)"
             }
         case .emptyPassword: return "أدخل كلمة مرور صفحة الراوتر أولاً ثم اضغط اتصال."
@@ -159,4 +190,24 @@ struct BlockedSite: Codable, Identifiable, Equatable {
 struct ParentalRule: Codable, Identifiable, Equatable {
     var id = UUID(); var mac: String = ""; var name: String = ""
     var start: String = "22:00"; var end: String = "07:00"; var enabled: Bool = true
+}
+
+struct IPChangeResult: Equatable {
+    var old: String; var new: String; var changed: Bool
+    var attempts: Int; var method: String
+}
+struct SavedCellLock: Codable, Identifiable, Equatable {
+    var id = UUID(); var freq: String; var band: String; var cellId: String; var isNR: Bool
+    var title: String { "\(isNR ? "N" : "B")\(band) • PCI \(cellId) • \(freq)" }
+}
+/// نسخة احتياطية لإعدادات التطبيق فقط: لا كلمات مرور أبداً (تبقى في Keychain)
+struct AppSettingsBackup: Codable {
+    var devices: [RouterDevice] = []
+    var blockedSites: [BlockedSite] = []
+    var parentalRules: [ParentalRule] = []
+    var portRules: [PortRule] = []
+    var blockedMACs: [String] = []
+    var savedCellLocks: [SavedCellLock] = []
+    var selectedLTE: [Int] = []; var selectedNR: [Int] = []
+    var displayMode: Int = 0; var autoConnect: Bool = true; var refreshSeconds: Int = 10
 }

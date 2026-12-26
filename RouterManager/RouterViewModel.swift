@@ -34,6 +34,8 @@ final class RouterViewModel: ObservableObject {
     @Published var blockedMACs: [String] = []
     @Published var dnsPrimary = ""
     @Published var dnsSecondary = ""
+    @Published var savedCellLocks: [SavedCellLock] = []
+    @Published var smsUnread = 0
 
     let client = HuaweiClient()
     private var pollTask: Task<Void, Never>?
@@ -76,6 +78,13 @@ final class RouterViewModel: ObservableObject {
         if let data = defaults.data(forKey: "portRules"),
            let v = try? JSONDecoder().decode([PortRule].self, from: data) { portRules = v }
         blockedMACs = defaults.stringArray(forKey: "blockedMACs") ?? []
+        if let data = defaults.data(forKey: "savedCellLocks"),
+           let v = try? JSONDecoder().decode([SavedCellLock].self, from: data) { savedCellLocks = v }
+        if let data = defaults.data(forKey: "selectedBands"),
+           let v = try? JSONDecoder().decode([String: [Int]].self, from: data) {
+            selectedLTE = Set((v["lte"] ?? []).map { BandOption(number: $0, isNR: false) })
+            selectedNR = Set((v["nr"] ?? []).map { BandOption(number: $0, isNR: true) })
+        }
     }
     func persist() {
         if let data = try? JSONEncoder().encode(devices) { defaults.set(data, forKey: "devices") }
@@ -91,6 +100,9 @@ final class RouterViewModel: ObservableObject {
         if let data = try? JSONEncoder().encode(parentalRules) { defaults.set(data, forKey: "parentalRules") }
         if let data = try? JSONEncoder().encode(portRules) { defaults.set(data, forKey: "portRules") }
         defaults.set(blockedMACs, forKey: "blockedMACs")
+        if let data = try? JSONEncoder().encode(savedCellLocks) { defaults.set(data, forKey: "savedCellLocks") }
+        let bands = ["lte": selectedLTE.map(\.number), "nr": selectedNR.map(\.number)]
+        if let data = try? JSONEncoder().encode(bands) { defaults.set(data, forKey: "selectedBands") }
     }
     func addDevice(_ device: RouterDevice, password: String) {
         devices.append(device); selected = device
@@ -185,6 +197,7 @@ final class RouterViewModel: ObservableObject {
         guard connected, !refreshing, !busy else { return }
         refreshing = true
         if let i = try? await client.deviceInfo() { info = i }
+        if let t = try? await client.traffic() { traffic = t }
         if let d = try? await client.dnsSettings() { dnsPrimary = d.primary; dnsSecondary = d.secondary }
         refreshing = false
     }
@@ -204,7 +217,40 @@ final class RouterViewModel: ObservableObject {
     }
     func refreshProfiles() async { if let p = try? await client.apnProfiles() { profiles = p } }
     func refreshHosts() async { if let h = try? await client.connectedHosts() { hosts = h } }
-    func refreshMessages() async { if let m = try? await client.smsList() { messages = m } }
+    func refreshMessages() async {
+        if let m = try? await client.smsList() {
+            messages = m
+            smsUnread = await client.smsUnreadCount() ?? m.filter { !$0.isRead }.count
+        }
+    }
+    func saveCellLock(_ lock: SavedCellLock) {
+        if !savedCellLocks.contains(where: { $0.freq == lock.freq && $0.cellId == lock.cellId && $0.isNR == lock.isNR }) {
+            savedCellLocks.insert(lock, at: 0); persist()
+        }
+    }
+    // نسخة احتياطية/استيراد إعدادات التطبيق (بدون كلمات مرور)
+    func exportBackup() -> String {
+        let backup = AppSettingsBackup(devices: devices, blockedSites: blockedSites,
+            parentalRules: parentalRules, portRules: portRules, blockedMACs: blockedMACs,
+            savedCellLocks: savedCellLocks, selectedLTE: selectedLTE.map(\.number),
+            selectedNR: selectedNR.map(\.number), displayMode: displayMode.rawValue,
+            autoConnect: autoConnect, refreshSeconds: refreshSeconds)
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return (try? encoder.encode(backup)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+    func importBackup(_ text: String) -> Bool {
+        guard let data = text.data(using: .utf8),
+              let backup = try? JSONDecoder().decode(AppSettingsBackup.self, from: data) else { return false }
+        if !backup.devices.isEmpty { devices = backup.devices; selected = devices.first }
+        blockedSites = backup.blockedSites; parentalRules = backup.parentalRules
+        portRules = backup.portRules; blockedMACs = backup.blockedMACs
+        savedCellLocks = backup.savedCellLocks
+        selectedLTE = Set(backup.selectedLTE.map { BandOption(number: $0, isNR: false) })
+        selectedNR = Set(backup.selectedNR.map { BandOption(number: $0, isNR: true) })
+        displayMode = DisplayMode(rawValue: backup.displayMode) ?? .gauges
+        autoConnect = backup.autoConnect; refreshSeconds = max(10, backup.refreshSeconds)
+        persist(); return true
+    }
     func run(_ label: String, _ work: @escaping () async throws -> String) async {
         busy = true; statusMessage = label
         do { statusMessage = try await work() }
