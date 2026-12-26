@@ -161,7 +161,7 @@ struct SignalDisplayView: View {
             VStack(spacing: 2) {
                 Text(label).font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
                 Text(value.isEmpty ? "—" : value).font(.system(size: 13, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(color)
-            }.frame(maxWidth: .infinity, height: 38)
+            }.frame(maxWidth: .infinity).frame(height: 38)
                 .background(Theme.card2).clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.5)))
         }
