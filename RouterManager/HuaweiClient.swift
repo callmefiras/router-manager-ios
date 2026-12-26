@@ -53,15 +53,22 @@ actor HuaweiClient {
         req.setValue("http://\(host)/html/index.html", forHTTPHeaderField: "Referer")
         req.setValue("http://\(host)", forHTTPHeaderField: "Origin")
         req.setValue("application/xml, text/xml, */*", forHTTPHeaderField: "Accept")
-        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "__RequestVerificationToken") }
+        // التوكن أحادي الاستخدام ويُرسل مع طلبات الكتابة فقط كما في EzCtrl؛
+        // إرساله مع كل استطلاع GET كان يستهلكه فترد القراءة التالية بـ125003 ويقطع.
+        // قراءات GET تعتمد على كوكي الجلسة وحده.
+        if method == "POST", !token.isEmpty { req.setValue(token, forHTTPHeaderField: "__RequestVerificationToken") }
         if !sessionCookie.isEmpty { req.setValue(sessionCookie, forHTTPHeaderField: "Cookie") }
         if let body { req.httpBody = Data(body.utf8) }
         do {
             let (data, response) = try await session.data(for: req)
             if let http = response as? HTTPURLResponse {
-                // التوكن يدوّر مع كل رد؛ تجاهله يجعل الطلب التالي يفشل بـ125003
-                if let rotated = http.value(forHTTPHeaderField: "__RequestVerificationToken"),
-                   !rotated.isEmpty { token = rotated }
+                // التوكن يدوّر مع الردود؛ بعض إصدارات هواوي ترسله في
+                // __RequestVerificationTokenone/two بدل الاسم الأساسي،
+                // وتجاهلها كان يترك توكناً مستهلكاً يُعاد إرساله فيفشل بـ125003
+                let rotated = http.value(forHTTPHeaderField: "__RequestVerificationToken")
+                    ?? http.value(forHTTPHeaderField: "__RequestVerificationTokenone")
+                    ?? http.value(forHTTPHeaderField: "__RequestVerificationTokentwo")
+                if let rotated, !rotated.isEmpty { token = rotated }
                 if let cookie = http.value(forHTTPHeaderField: "Set-Cookie"),
                    let r = cookie.range(of: "SessionID=") {
                     let tail = cookie[r.lowerBound...]
