@@ -903,36 +903,63 @@ actor HuaweiClient {
                         primary: Self.tag("dynamicprimarydns", in: xml) ?? Self.tag("PrimaryDns", in: xml) ?? "",
                         secondary: Self.tag("dynamicsecondarydns", in: xml) ?? Self.tag("SecondaryDns", in: xml) ?? "")
     }
-    /// كتابة DNS فعلياً في حقول DHCP + الحقول الديناميكية إن وجدت، ثم إعادة قراءة وتحقق
+    /// كتابة DNS فقط: نعيد إرسال ردّ الجهاز نفسه حرفياً بكل حقوله
+    /// (IP الجهاز 192.168.8.1 والقناع ونطاق DHCP لا تُلمس ولا تُستبدل بقيم افتراضية)،
+    /// ونغيّر حقول DNS وحدها. الحقول الديناميكية تُكتب دائماً لا فقط إن ظهرت
+    /// في القراءة: في H155 هي التي تثبّت DNS اليدوي فعلياً، وغيابها كان
+    /// سبب «DNS ما يتغير». ثم إعادة قراءة وتحقق قبل إعلان النجاح.
     @discardableResult
     func setDNS(primary: String, secondary: String) async throws -> (primary: String, secondary: String) {
         let current = try await get("/api/dhcp/settings")
-        func keep(_ tag: String, _ fallback: String) -> String { Self.tag(tag, in: current) ?? fallback }
         let manual = !primary.isEmpty
-        var extra = ""
-        // بعض الإصدارات (H155) تقرأ الحقول الديناميكية؛ نكتبها فقط إن كانت موجودة أصلاً
-        if current.contains("<dynamicsetdnsmanual>") {
-            extra += "<dynamicsetdnsmanual>\(manual ? 1 : 0)</dynamicsetdnsmanual>"
-            extra += "<dynamicprimarydns>\(primary)</dynamicprimarydns>"
-            extra += "<dynamicsecondarydns>\(secondary)</dynamicsecondarydns>"
+        // جسم الطلب = حقول الردّ كما هي، دون غلاف response ودون إعلان XML
+        var inner = current
+        if let r = inner.range(of: "<response>") { inner = String(inner[r.upperBound...]) }
+        if let r = inner.range(of: "</response>") { inner = String(inner[..<r.lowerBound]) }
+        inner = inner.replacingOccurrences(of: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>", with: "")
+        func setTag(_ name: String, _ value: String) {
+            let tag = "<\(name)>\(value)</\(name)>"
+            if let re = try? NSRegularExpression(pattern: "<\(name)>.*?</\(name)>",
+                                                 options: [.dotMatchesLineSeparators]) {
+                let ns = inner as NSString
+                if re.firstMatch(in: inner, range: NSRange(location: 0, length: ns.length)) != nil {
+                    inner = re.stringByReplacingMatches(in: inner,
+                        range: NSRange(location: 0, length: ns.length),
+                        withTemplate: NSRegularExpression.escapedTemplate(for: tag))
+                    return
+                }
+            }
+            inner += tag
         }
-        let body = """
-        <?xml version="1.0" encoding="UTF-8"?><request>\
-        <DhcpIPAddress>\(keep("DhcpIPAddress", "192.168.8.1"))</DhcpIPAddress>\
-        <DhcpLanNetmask>\(keep("DhcpLanNetmask", "255.255.255.0"))</DhcpLanNetmask>\
-        <DhcpStatus>\(keep("DhcpStatus", "1"))</DhcpStatus>\
-        <DhcpStartIPAddress>\(keep("DhcpStartIPAddress", "192.168.8.100"))</DhcpStartIPAddress>\
-        <DhcpEndIPAddress>\(keep("DhcpEndIPAddress", "192.168.8.200"))</DhcpEndIPAddress>\
-        <DhcpLeaseTime>\(keep("DhcpLeaseTime", "86400"))</DhcpLeaseTime>\
-        <DnsStatus>\(manual ? 1 : 0)</DnsStatus><PrimaryDns>\(primary)</PrimaryDns><SecondaryDns>\(secondary)</SecondaryDns>\(extra)</request>
-        """
+        setTag("DnsStatus", manual ? "1" : "0")
+        setTag("PrimaryDns", primary)
+        setTag("SecondaryDns", secondary)
+        setTag("dynamicsetdnsmanual", manual ? "1" : "0")
+        setTag("dynamicprimarydns", primary)
+        setTag("dynamicsecondarydns", secondary)
+        let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request>\(inner)</request>"
         _ = try await post("/api/dhcp/settings", body)
-        let after = try await dnsSettings()
-        if manual && (after.primary != primary
-                      || (!secondary.isEmpty && after.secondary != secondary)) {
-            throw RouterError.api("DNS")
+        // تحقق بإعادة القراءة: الجهاز قد يحتاج لحظة لتثبيت القيم،
+        // والقبول إن طابقت أيٌّ من مجموعتي الحقول (DHCP أو الديناميكية)
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+            let xml = try await get("/api/dhcp/settings")
+            if !manual {
+                let off = (Self.tag("DnsStatus", in: xml) ?? "0") != "1"
+                    && (Self.tag("dynamicsetdnsmanual", in: xml) ?? "0") != "1"
+                if off { return await dnsSettingsOrEmpty() }
+                continue
+            }
+            let pairs = [(Self.tag("PrimaryDns", in: xml) ?? "", Self.tag("SecondaryDns", in: xml) ?? ""),
+                         (Self.tag("dynamicprimarydns", in: xml) ?? "", Self.tag("dynamicsecondarydns", in: xml) ?? "")]
+            if pairs.contains(where: { $0.0 == primary && (secondary.isEmpty || $0.1 == secondary) }) {
+                return (primary, secondary)
+            }
         }
-        return after
+        throw RouterError.api("DNS")
+    }
+    private func dnsSettingsOrEmpty() async -> (primary: String, secondary: String) {
+        (try? await dnsSettings()) ?? ("", "")
     }
 
     // MARK: - النطاقات والخلية والأوضاع
