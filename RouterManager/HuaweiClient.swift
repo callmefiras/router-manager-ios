@@ -758,24 +758,40 @@ actor HuaweiClient {
               let v = Self.tag("dataswitch", in: xml) else { return nil }
         return v == "1"
     }
+    private func sleepSec(_ s: Int) async {
+        try? await Task.sleep(nanoseconds: UInt64(s) * 1_000_000_000)
+    }
+    /// انتظار حالة مفتاح البيانات فعلياً كما يقرأها المودم، لا كما طلبناها
+    private func waitSwitch(_ on: Bool, seconds: Int) async -> Bool {
+        var elapsed = 0
+        while elapsed <= seconds {
+            if await mobileDataOn() == on { return true }
+            if elapsed == seconds { break }
+            await sleepSec(2); elapsed += 2
+        }
+        return false
+    }
+    /// إطفاء/تشغيل البيانات مع تحقق بإعادة القراءة وإعادة الطلب مرة.
+    /// قبل 3.8 كنا نطلب الإطفاء ولا نتحقق: إن بقي المفتاح 1 لم تنفك جلسة
+    /// PDP أصلاً ورجع نفس IP (ظهر مع شريحة موبايلي على المودم الجديد).
+    private func setMobileDataVerified(_ on: Bool) async throws {
+        for _ in 0..<2 {
+            try await setMobileData(on)
+            if await waitSwitch(on, seconds: 10) { return }
+        }
+        throw RouterError.api(on ? "DATA" : "DATAOFF")
+    }
     /// إعادة تشغيل البيانات مضمونة المحاولة: لا نترك المودم مطفياً أبداً
     private func ensureMobileDataOn() async throws {
-        for attempt in 0..<3 {
-            do {
-                try await setMobileData(true)
-                if await mobileDataOn() != false { return }
-            } catch {
-                if attempt == 2 { throw RouterError.api("DATA") }
-            }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-        }
-        throw RouterError.api("DATA")
+        if await mobileDataOn() == true { return }
+        try await setMobileDataVerified(true)
     }
     /// قراءة WAN خفيفة: طلب واحد فقط (deviceInfo ثلاثة طلبات، وتكرارها كل
     /// 3 ثوانٍ أثناء إعادة الاتصال كان يجهد الجلسة ويستفز 125003)
     private func wanIPOnly() async -> String {
         guard let xml = try? await get("/api/device/information") else { return "" }
-        return Self.tag("WanIPAddress", in: xml) ?? ""
+        let ip = Self.tag("WanIPAddress", in: xml) ?? ""
+        return ip == "0.0.0.0" ? "" : ip
     }
     /// IP العام الحقيقي كما يراه الإنترنت (WAN المودم قد يكون CGNAT خاصاً
     /// يتغير تغيراً بسيطاً؛ فراس لاحظ ذلك). الجوال على واي فاي المودم فهذا
@@ -789,17 +805,29 @@ actor HuaweiClient {
               ip.split(separator: ".").count == 4 else { return "" }
         return ip
     }
+    /// انتظار اختفاء WAN بعد الإطفاء: دليل أن جلسة PDP انفكت فعلاً،
+    /// وبدونه يعيد المشغّل (موبايلي خصوصاً) نفس العنوان اللاصق.
+    private func waitWANCleared(seconds: Int) async -> Bool {
+        var elapsed = 0
+        while elapsed <= seconds {
+            if await wanIPOnly().isEmpty { return true }
+            if elapsed == seconds { break }
+            await sleepSec(3); elapsed += 3
+        }
+        return false
+    }
     private func waitForIP(old: String, seconds: Int,
                            progress: (@Sendable (String) -> Void)? = nil) async -> String {
         var last = ""
         var elapsed = 0
         while elapsed < seconds {
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            await sleepSec(5)
             elapsed += 5
             let ip = await wanIPOnly()
             if !ip.isEmpty {
                 last = ip
-                if old.isEmpty || last != old { return last }
+                if !old.isEmpty, last != old { return last }
+                if old.isEmpty { return last }
                 progress?("رجع الاتصال بنفس IP، أنتظر اكتمال التسجيل…")
             } else {
                 progress?("بانتظار تسجيل المودم بالشبكة…")
@@ -814,51 +842,90 @@ actor HuaweiClient {
         isLoggedIn = false
         try? await reloginSilently()
     }
-    /// تغيير IP بسلوك الأصلي: إعادة اتصال المودم (إطفاء بيانات الجوال مدة
-    /// كافية لفك جلسة PDP ثم تشغيلها) والتحقق من WAN والعام معاً. إن أعطى
-    /// المشغّل نفس العنوان نجرّب تبديل APN والرجوع للأصلي حتماً.
+    /// دورة فصل/وصل كاملة بآلية الأندرويد (mobile-dataswitch) لكن بتحقق
+    /// قبل/بعد: المفتاح يصير 0 فعلاً، WAN يختفي، إطفاء لا يقل عن offSeconds
+    /// (10 ثوانٍ كانت قصيرة لعنوان موبايلي اللاصق)، ثم تشغيل مُتحقق وانتظار IP.
+    private func dataCycle(offSeconds: Int, oldIP: String,
+                           progress: (@Sendable (String) -> Void)?) async throws -> String {
+        progress?("أفصل بيانات المودم وأتحقق من الفصل…")
+        try await setMobileDataVerified(false)
+        let cleared = await waitWANCleared(seconds: 21)
+        progress?(cleared ? "انفك الاتصال، أنتظر قبل الوصل…"
+                          : "لسا IP ظاهر، أكمل الانتظار لفك الجلسة…")
+        await sleepSec(offSeconds)
+        progress?("أشغّل البيانات وأنتظر IP جديداً…")
+        try await ensureMobileDataOn()
+        let ip = await waitForIP(old: oldIP, seconds: 60, progress: progress)
+        await ensureAliveAfterReconnect()
+        return ip
+    }
+    /// تغيير IP بآلية الأندرويد المفكوك (بكودنا): إعادة اتصال البيانات
+    /// (mobile-dataswitch) ثم تبديل ملف APN الافتراضي (SetDefault) والرجوع
+    /// للأصلي، مع تحقق قبل/بعد من WAN والعام معاً. الجديد في 3.8 لموبايلي:
+    /// إطفاء مُتحقق منه وانتظار اختفاء WAN وإطفاء أطول، وبديل APN يعمل حتى
+    /// لو المودم فيه ملف واحد (نسخة مؤقتة بنفس APN تُحذف بعد الرجوع)،
+    /// والنجاح إذا تغيّر WAN أو العام (CGNAT قد يثبّت أحدهما ويبدّل الآخر).
     func changeIP(progress: (@Sendable (String) -> Void)? = nil) async throws -> IPChangeResult {
         progress?("أقرأ IP المودم الحالي…")
-        let oldIP = await wanIPOnly()
+        var oldIP = await wanIPOnly()
+        if oldIP.isEmpty { await sleepSec(3); oldIP = await wanIPOnly() }
         let oldPublic = await publicIP()
         let profiles = (try? await apnProfiles()) ?? []
         let original = profiles.first(where: { $0.isDefault })
 
-        progress?("أفصل بيانات المودم لحظات…")
-        do {
-            try await setMobileData(false)
-            // 4 ثوانٍ كانت قصيرة: المشغّل يعيد نفس العنوان. 10 ثوانٍ لفك PDP.
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
-            progress?("أشغّل البيانات وأنتظر IP جديداً…")
-            try await ensureMobileDataOn()
-            let ip = await waitForIP(old: oldIP, seconds: 45, progress: progress)
-            await ensureAliveAfterReconnect()
-            if !ip.isEmpty, oldIP.isEmpty || ip != oldIP {
-                let pub = await publicIP()
-                return IPChangeResult(old: oldIP, new: ip, changed: true,
-                                      attempts: 1, method: "إعادة اتصال البيانات",
-                                      publicOld: oldPublic, publicNew: pub)
-            }
-            if ip.isEmpty, profiles.count <= 1 { throw RouterError.api("IP") }
-        } catch let e as RouterError {
-            if case .api(let code) = e, code == "DATA" || code == "IP" { throw e }
-            try await ensureMobileDataOn()
-            await ensureAliveAfterReconnect()
-            if profiles.count <= 1 { throw e }
-        }
-
-        guard profiles.count > 1, let original,
-              let other = profiles.first(where: { !$0.isDefault }) else {
-            let ip = await wanIPOnly()
+        func result(_ ip: String, _ attempts: Int, _ method: String) async -> IPChangeResult {
             let pub = await publicIP()
-            return IPChangeResult(old: oldIP, new: ip, changed: false,
-                                  attempts: 1, method: "إعادة اتصال البيانات",
+            let changed = (!oldIP.isEmpty && !ip.isEmpty && ip != oldIP)
+                || (!oldPublic.isEmpty && !pub.isEmpty && pub != oldPublic)
+            return IPChangeResult(old: oldIP, new: ip, changed: changed,
+                                  attempts: attempts, method: method,
                                   publicOld: oldPublic, publicNew: pub)
         }
-        progress?("نفس IP، أجرّب تبديل APN والرجوع…")
+
+        // المحاولة 1: فصل/وصل مُتحقق، إطفاء 20 ثانية على الأقل
+        var ip = ""
+        do {
+            ip = try await dataCycle(offSeconds: 20, oldIP: oldIP, progress: progress)
+        } catch let e as RouterError {
+            // لا نترك البيانات مطفية مهما صار، ثم نكمل لبديل APN إن أمكن
+            try? await ensureMobileDataOn()
+            await ensureAliveAfterReconnect()
+            if original == nil { throw e }
+        }
+        if !ip.isEmpty {
+            let r = await result(ip, 1, "إعادة اتصال البيانات")
+            if r.changed { return r }
+        }
+
+        // المحاولة 2: تبديل APN الافتراضي والرجوع، مع دورة فصل عند كل تبديل
+        // حتى تنفك جلسة PDP فعلاً لا أن يبقى الاتصال على الملف السابق.
+        guard let original else {
+            if ip.isEmpty { throw RouterError.api("IP") }
+            return await result(ip, 1, "إعادة اتصال البيانات")
+        }
+        var other = profiles.first(where: { !$0.isDefault })
+        var tempID: String? = nil
+        if other == nil, !original.apn.isEmpty {
+            // مودم بملف واحد (حال موبايلي الجديد): نسخة مؤقتة بنفس APN
+            progress?("ملف APN واحد، أنشئ نسخة مؤقتة للتبديل…")
+            do {
+                try await createAPN(name: "IP-Temp", apn: original.apn, makeDefault: false)
+                let now = (try? await apnProfiles()) ?? []
+                other = now.first(where: { $0.name == "IP-Temp" && !$0.isDefault })
+                tempID = other?.id
+            } catch { other = nil }
+        }
+        guard let other else {
+            // لا بديل APN: محاولة فصل أطول أخيرة بدل الاستسلام بنفس IP
+            progress?("نفس IP، أجرّب فصلاً أطول…")
+            let ip2 = try await dataCycle(offSeconds: 45, oldIP: oldIP, progress: progress)
+            if ip2.isEmpty { throw RouterError.api("IP") }
+            return await result(ip2, 2, "فصل أطول للبيانات")
+        }
+        progress?("نفس IP، أبدّل APN وأرجع للأصلي…")
         do {
             try await setDefaultAPN(index: other.id)
-            _ = await waitForIP(old: oldIP, seconds: 20, progress: progress)
+            _ = try? await dataCycle(offSeconds: 15, oldIP: oldIP, progress: progress)
         } catch { }
         do {
             try await setDefaultAPN(index: original.id)
@@ -866,16 +933,13 @@ actor HuaweiClient {
             await ensureAliveAfterReconnect()
             throw RouterError.api("APNRESTORE")
         }
-        progress?("رجع APN الأصلي، أنتظر IP النهائي…")
-        var ip = await waitForIP(old: oldIP, seconds: 45, progress: progress)
+        progress?("رجع APN الأصلي، أفصل وأوصل لIP النهائي…")
+        ip = (try? await dataCycle(offSeconds: 15, oldIP: oldIP, progress: progress)) ?? ""
         if ip.isEmpty { ip = await wanIPOnly() }
         await ensureAliveAfterReconnect()
+        if let tempID { try? await deleteAPN(id: tempID) }
         if ip.isEmpty { throw RouterError.api("IP") }
-        let pub = await publicIP()
-        return IPChangeResult(old: oldIP, new: ip,
-                              changed: oldIP.isEmpty || ip != oldIP,
-                              attempts: 2, method: "تبديل APN والرجوع",
-                              publicOld: oldPublic, publicNew: pub)
+        return await result(ip, 2, "تبديل APN والرجوع")
     }
     // MARK: - DNS عبر WAN (cradle) كما في الأندرويد المفكوك
     // الآلية الأصلية لا تكتب /api/dhcp/settings أصلاً (لهذا بقي DNS عند

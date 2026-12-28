@@ -157,6 +157,7 @@ enum RouterError: LocalizedError {
             case "CELLLOCK": return "المودم لم يثبّت قفل الخلية عند إعادة القراءة."
             case "IP": return "أُعيد اتصال المودم لكن IP لم يظهر بعد؛ انتظر قليلاً ثم حدّث."
             case "DATA": return "تعذّر التأكد من إعادة تشغيل بيانات المودم؛ تحقق من صفحة الراوتر."
+            case "DATAOFF": return "المودم لم يطفئ البيانات عند التحقق، فلم تنفك جلسة الاتصال ولم يتغير IP."
             case "APNRESTORE": return "تغيّر الاتصال لكن تعذّرت إعادة ملف APN الأصلي؛ راجعه من تغيير APN."
             default: return "خطأ من الراوتر: \(m)"
             }
